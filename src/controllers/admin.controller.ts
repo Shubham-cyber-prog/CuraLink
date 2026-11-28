@@ -168,24 +168,28 @@ export class AdminController {
             date: true,
             time: true,
             status: true,
+            roomName: true,
+            roomUrl: true,
             createdAt: true,
             user: {
-              select: { id: true, name: true, email: true },
+              select: { id: true, name: true, email: true, phone: true },
             },
             doctor: {
               select: {
                 id: true,
                 specialization: true,
+                medicalLicenseNumber: true,
+                consultationFee: true,
                 user: {
-                  select: { id: true, name: true, email: true },
+                  select: { id: true, name: true, email: true, phone: true },
                 },
               },
             },
             payment: {
-              select: { status: true, amount: true },
+              select: { id: true, status: true, amount: true, razorpayPaymentId: true, createdAt: true },
             },
             prescription: {
-              select: { id: true, diagnosis: true },
+              select: { id: true, diagnosis: true, medications: true, notes: true, createdAt: true },
             },
           },
           orderBy: { createdAt: 'desc' },
@@ -349,6 +353,42 @@ export class AdminController {
         return acc;
       }, {} as Record<string, number>);
 
+      // Aggregate per-doctor payouts ledger
+      const doctorPayoutsMap: Record<
+        string,
+        {
+          doctorId: string;
+          doctorName: string;
+          email: string;
+          specialization: string;
+          consultationsCount: number;
+          grossRevenue: number;
+          doctorPayout: number;
+          status: string;
+        }
+      > = {};
+
+      for (const p of payments) {
+        if (p.status === 'SUCCESS' && p.appointment?.doctor) {
+          const docId = p.appointment.doctor.user.email;
+          if (!doctorPayoutsMap[docId]) {
+            doctorPayoutsMap[docId] = {
+              doctorId: docId,
+              doctorName: p.appointment.doctor.user.name,
+              email: p.appointment.doctor.user.email,
+              specialization: p.appointment.doctor.specialization,
+              consultationsCount: 0,
+              grossRevenue: 0,
+              doctorPayout: 0,
+              status: 'READY_FOR_SETTLEMENT',
+            };
+          }
+          doctorPayoutsMap[docId].consultationsCount += 1;
+          doctorPayoutsMap[docId].grossRevenue += p.amount;
+          doctorPayoutsMap[docId].doctorPayout = Math.round(doctorPayoutsMap[docId].grossRevenue * 0.85);
+        }
+      }
+
       res.status(200).json({
         success: true,
         data: {
@@ -361,6 +401,7 @@ export class AdminController {
           pendingCount: statusMap['PENDING'] || 0,
           refundedCount: statusMap['REFUNDED'] || 0,
           recentTransactions: payments,
+          doctorPayoutsSummary: Object.values(doctorPayoutsMap),
         },
       });
     } catch (error) {
@@ -377,18 +418,22 @@ export class AdminController {
         prisma.prescription.findMany({
           include: {
             patient: {
-              select: { id: true, name: true, email: true },
+              select: { id: true, name: true, email: true, phone: true, age: true, gender: true },
             },
             appointment: {
               select: {
                 id: true,
                 date: true,
+                time: true,
                 status: true,
+                roomName: true,
                 doctor: {
                   select: {
+                    id: true,
                     specialization: true,
+                    medicalLicenseNumber: true,
                     user: {
-                      select: { id: true, name: true, email: true },
+                      select: { id: true, name: true, email: true, phone: true },
                     },
                   },
                 },

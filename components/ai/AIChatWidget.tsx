@@ -2,15 +2,22 @@
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
-  MessageCircle,
   X,
   Send,
   Bot,
   Sparkles,
   Minimize2,
   AlertTriangle,
+  RotateCcw,
+  Mic,
+  MicOff,
+  Stethoscope,
+  Search,
+  Pill,
+  Hospital,
+  ChevronDown,
 } from "lucide-react";
-import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { usePathname } from "next/navigation";
 import ReactMarkdown from "react-markdown";
 
 interface ChatMessage {
@@ -19,22 +26,36 @@ interface ChatMessage {
   content: string;
 }
 
+const QUICK_SUGGESTIONS = [
+  { label: "Check symptoms", icon: Stethoscope, prompt: "Can you help me analyze mild fever, sore throat, and fatigue?" },
+  { label: "Find a doctor", icon: Search, prompt: "How do I find and book an appointment with a verified cardiologist or physician on CuraLink?" },
+  { label: "Medication advice", icon: Pill, prompt: "What are general precautions when taking prescribed antibiotics and paracetamol?" },
+  { label: "Hospital OPD triage", icon: Hospital, prompt: "How does CuraLink generate instant OPD tokens for offline hospital visits?" },
+];
+
 export function AIChatWidget() {
-  const shouldReduceMotion = useReducedMotion();
+  const pathname = usePathname();
+  const [mounted, setMounted] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
+  const [hasUnreadAlert, setHasUnreadAlert] = useState(true);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: "welcome",
       role: "assistant",
       content:
-        "Hello, I am your **CuraLink AI Assistant**. I can assist you with:\n\n• Clinical triage & guidance\n• Locating verified doctors\n• Health record preparation\n\nHow can I assist your care today?",
+        "Hello! I am your **CuraLink AI Medical Assistant**, powered by Google Gemini.\n\nI can help you with:\n• **Clinical triage & symptom checks**\n• **Finding & booking verified doctors**\n• **Medication precautions & hospital OPD passes**\n\nHow can I help you today?",
     },
   ]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [hasError, setHasError] = useState(false);
+  const [isListening, setIsListening] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<any>(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -42,26 +63,78 @@ export function AIChatWidget() {
 
   useEffect(() => {
     if (isOpen && inputRef.current) {
-      setTimeout(() => inputRef.current?.focus(), 300);
+      setTimeout(() => inputRef.current?.focus(), 250);
+      setHasUnreadAlert(false);
     }
   }, [isOpen]);
 
-  const handleSubmit = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!input.trim() || isLoading) return;
+  // Voice dictation setup
+  const toggleSpeechRecognition = () => {
+    if (typeof window === "undefined") return;
+
+    const SpeechRecognition =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      alert("Voice input is not supported in this browser. Please use Chrome, Edge, or Safari.");
+      return;
+    }
+
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRecognition();
+      recognition.continuous = false;
+      recognition.interimResults = false;
+      recognition.lang = "en-IN";
+
+      recognition.onstart = () => setIsListening(true);
+      recognition.onresult = (event: any) => {
+        const transcript = event.results[0][0].transcript;
+        if (transcript) {
+          setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        }
+      };
+      recognition.onerror = () => setIsListening(false);
+      recognition.onend = () => setIsListening(false);
+
+      recognitionRef.current = recognition;
+      recognition.start();
+    } catch {
+      setIsListening(false);
+    }
+  };
+
+  const clearChat = () => {
+    setMessages([
+      {
+        id: "welcome",
+        role: "assistant",
+        content:
+          "Conversation cleared! I am your **CuraLink AI Medical Assistant**.\n\nAsk me about your symptoms, medications, or booking appointments with specialists.",
+      },
+    ]);
+    setInput("");
+  };
+
+  const handleSendMessage = useCallback(
+    async (textToSend: string) => {
+      const trimmed = textToSend.trim();
+      if (!trimmed || isLoading) return;
 
       const userMsg: ChatMessage = {
         id: `usr_${Date.now()}`,
         role: "user",
-        content: input.trim(),
+        content: trimmed,
       };
 
-      const currentInput = input.trim();
       setMessages((prev) => [...prev, userMsg]);
       setInput("");
       setIsLoading(true);
-      setHasError(false);
 
       try {
         const res = await fetch("/api/ai/chat", {
@@ -78,7 +151,7 @@ export function AIChatWidget() {
         });
 
         if (!res.ok) {
-          throw new Error("Failed to contact AI assistant");
+          throw new Error("Unable to connect to AI assistant");
         }
 
         const reader = res.body?.getReader();
@@ -112,170 +185,283 @@ export function AIChatWidget() {
                 ? {
                     ...m,
                     content:
-                      "I'm here to help! Could you rephrase your question?",
+                      "I'm here to help! Could you please describe your health concern or question?",
                   }
                 : m
             )
           );
         }
-      } catch (err) {
-        setHasError(true);
+      } catch (err: any) {
         setMessages((prev) => [
           ...prev,
           {
             id: `ai_err_${Date.now()}`,
             role: "assistant",
-            content: `I apologize, but I couldn't process your question about "${currentInput}". This might be because the AI service is temporarily unavailable. Please try again in a moment, or use the **AI Symptom Checker** for detailed health analysis.`,
+            content: `I apologize, but I could not process your query at this moment. You can also visit our dedicated [AI Symptom Checker](/symptom-checker) or [Find Verified Doctors](/find-doctor) directly.`,
           },
         ]);
       } finally {
         setIsLoading(false);
       }
     },
-    [input, isLoading, messages]
+    [isLoading, messages]
   );
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    handleSendMessage(input);
+  };
+
+  // Don't render until mounted on client to prevent SSR hydration mismatches
+  if (!mounted) return null;
+
+  // Hide floating widget during active video consultation to avoid overlaying controls
+  if (pathname?.startsWith("/consultation/")) return null;
 
   return (
     <div className="print:hidden">
-      {/* Single Consolidated Floating Action Button */}
-      <AnimatePresence>
-        {!isOpen && (
-          <motion.button
-            initial={shouldReduceMotion ? false : { scale: 0.85, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            exit={{ scale: 0.85, opacity: 0 }}
-            transition={{ type: "spring", stiffness: 420, damping: 28 }}
-            onClick={() => setIsOpen(true)}
-            id="ai-chat-widget-fab"
-            className="fixed bottom-20 right-4 z-40 md:bottom-6 md:right-6 group flex h-12 items-center gap-2 rounded-full bg-gradient-to-r from-[#006D77] via-[#0A7D88] to-[#0B1F33] px-4 text-white shadow-lg shadow-[#006D77]/30 hover:shadow-xl hover:shadow-[#006D77]/40 border border-[#83C5BE]/40 ring-4 ring-[#83C5BE]/15 transition-all cursor-pointer active:scale-95"
-            aria-label="Open CuraLink AI Health Assistant"
-            title="CuraLink AI Assistant"
-          >
-            <span className="relative flex h-6 w-6 items-center justify-center rounded-full bg-white/15">
-              <Sparkles className="h-3.5 w-3.5 text-[#83C5BE] transition-transform group-hover:rotate-12" />
-            </span>
-            <span className="text-xs font-semibold tracking-tight whitespace-nowrap pr-0.5">
-              CuraLink AI
-            </span>
-            <span className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" />
-          </motion.button>
-        )}
-      </AnimatePresence>
+      {/* ── Floating Launcher Button (Bottom Right Corner) ── */}
+      {!isOpen && (
+        <div className="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-2">
+          {/* Unread Prompt Bubble */}
+          {hasUnreadAlert && (
+            <div
+              onClick={() => setIsOpen(true)}
+              className="group flex items-center gap-2 rounded-2xl border border-[#006D77]/30 bg-white/95 dark:bg-[#071626]/95 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 shadow-xl backdrop-blur-md cursor-pointer transition-all hover:scale-[1.02] animate-bounce [animation-duration:3s]"
+            >
+              <span className="flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span>
+                Need health help? <strong className="text-[#006D77] dark:text-[#83C5BE]">Ask CuraLink AI</strong>
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setHasUnreadAlert(false);
+                }}
+                className="ml-1 text-slate-400 hover:text-slate-600 dark:hover:text-white"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
 
-      {/* Chat Panel */}
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            initial={shouldReduceMotion ? false : { opacity: 0, y: 20, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.95 }}
-            transition={{ type: "spring", stiffness: 400, damping: 30 }}
-            className="fixed bottom-20 right-4 z-50 md:bottom-6 md:right-6 flex flex-col w-[360px] max-w-[calc(100vw-2rem)] h-[520px] max-h-[calc(100vh-7rem)] rounded-2xl border border-[#83C5BE]/30 bg-white dark:bg-[#0B1F33] shadow-2xl shadow-black/25 overflow-hidden"
+          {/* Main Launcher Pill */}
+          <button
+            type="button"
+            onClick={() => setIsOpen(true)}
+            id="ai-assistant-launcher-btn"
+            className="group relative flex h-13 items-center gap-2.5 rounded-full bg-gradient-to-r from-[#006D77] via-[#005761] to-[#0B1F33] pl-3.5 pr-4.5 text-white shadow-[0_12px_32px_-6px_rgba(0,109,119,0.5)] border border-[#83C5BE]/40 ring-4 ring-[#83C5BE]/20 transition-all duration-200 hover:scale-[1.04] active:scale-[0.98] cursor-pointer"
+            aria-label="Open CuraLink AI Health Assistant"
           >
-            {/* Header */}
-            <div className="flex items-center justify-between gap-3 border-b border-[#83C5BE]/20 bg-gradient-to-r from-[#006D77] via-[#00565e] to-[#0B1F33] px-4 py-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 backdrop-blur-sm border border-[#83C5BE]/30">
-                  <Bot className="h-4.5 w-4.5 text-[#83C5BE]" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-white">
+            {/* Glowing Avatar Icon */}
+            <div className="relative flex h-8 w-8 items-center justify-center rounded-full bg-white/15 backdrop-blur-xs border border-white/25">
+              <Bot className="h-4.5 w-4.5 text-[#83C5BE] transition-transform duration-300 group-hover:scale-110" />
+              <span className="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 ring-2 ring-[#006D77]" />
+              </span>
+            </div>
+
+            <div className="text-left">
+              <div className="flex items-center gap-1">
+                <span className="text-xs font-bold tracking-tight text-white">
+                  CuraLink AI
+                </span>
+                <Sparkles className="h-3 w-3 text-amber-300 animate-pulse" />
+              </div>
+              <p className="text-[10px] text-[#83C5BE] font-medium leading-none">
+                Clinical Health Assistant
+              </p>
+            </div>
+          </button>
+        </div>
+      )}
+
+      {/* ── Active Chat Window Panel ── */}
+      {isOpen && (
+        <div
+          role="dialog"
+          aria-label="CuraLink AI Assistant Chat Window"
+          className="fixed bottom-5 right-5 z-50 flex flex-col w-[380px] max-w-[calc(100vw-2rem)] h-[580px] max-h-[calc(100vh-5rem)] rounded-3xl border border-[#006D77]/30 dark:border-white/15 bg-white dark:bg-[#071626] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.35)] overflow-hidden backdrop-blur-2xl transition-all duration-200 animate-in fade-in slide-in-from-bottom-5 duration-300"
+        >
+          {/* Header */}
+          <div className="flex items-center justify-between border-b border-white/10 bg-gradient-to-r from-[#006D77] via-[#034C55] to-[#0B1F33] px-4 py-3 text-white">
+            <div className="flex items-center gap-2.5">
+              <div className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 border border-[#83C5BE]/30 backdrop-blur-md">
+                <Bot className="h-5 w-5 text-[#83C5BE]" />
+                <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-[#006D77]" />
+              </div>
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <h3 className="text-sm font-bold tracking-tight text-white leading-tight">
                     CuraLink AI
                   </h3>
-                  <p className="text-[11px] text-[#83C5BE] font-medium">
-                    Clinical Assistant • Active
-                  </p>
+                  <span className="rounded-full bg-emerald-500/25 px-1.5 py-0.2 text-[9px] font-bold text-emerald-300 border border-emerald-400/30">
+                    Gemini Live
+                  </span>
                 </div>
+                <p className="text-[10px] text-slate-300">
+                  Clinical Intake &amp; Health Concierge
+                </p>
               </div>
+            </div>
+
+            <div className="flex items-center gap-1">
               <button
+                type="button"
+                onClick={clearChat}
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+                title="Restart chat"
+                aria-label="Restart chat"
+              >
+                <RotateCcw size={14} />
+              </button>
+              <button
+                type="button"
                 onClick={() => setIsOpen(false)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-white/80 hover:bg-white/20 hover:text-white transition-colors cursor-pointer"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+                title="Minimize chat"
+                aria-label="Minimize chat"
+              >
+                <Minimize2 size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+                title="Close chat"
                 aria-label="Close chat"
               >
-                <Minimize2 className="h-3.5 w-3.5" />
+                <X size={16} />
               </button>
             </div>
+          </div>
 
-            {/* Messages Body */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#F8FAFC] dark:bg-[#071320]">
-              {messages.map((m) => (
+          {/* Messages Container */}
+          <div className="flex-1 overflow-y-auto p-4 space-y-3.5 bg-[#F8FAFC] dark:bg-[#050E18]">
+            {messages.map((m) => (
+              <div
+                key={m.id}
+                className={`flex gap-2.5 ${m.role === "user" ? "justify-end" : "justify-start"}`}
+              >
+                {m.role === "assistant" && (
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#006D77]/10 dark:bg-[#83C5BE]/15 text-[#006D77] dark:text-[#83C5BE] border border-[#006D77]/20">
+                    <Bot className="h-4 w-4" />
+                  </div>
+                )}
                 <div
-                  key={m.id}
-                  className={`flex gap-2.5 ${
-                    m.role === "user" ? "justify-end" : "justify-start"
+                  className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                    m.role === "user"
+                      ? "bg-gradient-to-r from-[#006D77] to-[#00545C] text-white rounded-br-xs shadow-sm"
+                      : "bg-white dark:bg-[#0B1F33] text-slate-800 dark:text-slate-100 border border-slate-200/80 dark:border-white/10 rounded-bl-xs shadow-xs"
                   }`}
                 >
-                  {m.role === "assistant" && (
-                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#006D77]/10 dark:bg-[#006D77]/25 text-[#006D77] dark:text-[#83C5BE]">
-                      <Bot className="h-3.5 w-3.5" />
+                  {m.role === "assistant" ? (
+                    <div className="prose-xs prose-slate dark:prose-invert max-w-none [&>p]:mb-1.5 [&>p:last-child]:mb-0 [&>ul]:mb-1.5 [&>ul]:pl-3.5 [&>ul>li]:text-[12px] [&>strong]:text-[#006D77] dark:[&>strong]:text-[#83C5BE]">
+                      <ReactMarkdown>{m.content}</ReactMarkdown>
                     </div>
+                  ) : (
+                    <p className="whitespace-pre-line font-medium">{m.content}</p>
                   )}
-                  <div
-                    className={`max-w-[260px] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
-                      m.role === "user"
-                        ? "bg-[#006D77] text-white rounded-br-sm shadow-xs"
-                        : "bg-white dark:bg-[#0B1F33] text-[#0B1F33] dark:text-[#F1F5F9] border border-border dark:border-[#163656] rounded-bl-sm shadow-xs"
-                    }`}
-                  >
-                    {m.role === "assistant" ? (
-                      <div className="prose-sm prose-slate dark:prose-invert max-w-none [&>p]:mb-1.5 [&>p:last-child]:mb-0 [&>ul]:mb-1.5 [&>ul]:pl-4 [&>ul>li]:text-[13px]">
-                        <ReactMarkdown>{m.content}</ReactMarkdown>
-                      </div>
-                    ) : (
-                      <p className="whitespace-pre-line">{m.content}</p>
-                    )}
-                  </div>
                 </div>
-              ))}
+              </div>
+            ))}
 
-              {/* Typing indicator */}
-              {isLoading && (
-                <div className="flex gap-2.5 justify-start">
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#006D77]/10 dark:bg-[#006D77]/25 text-[#006D77] dark:text-[#83C5BE]">
-                    <Bot className="h-3.5 w-3.5 animate-pulse" />
-                  </div>
-                  <div className="flex items-center gap-1.5 rounded-2xl border border-border dark:border-[#163656] bg-white dark:bg-[#0B1F33] px-3.5 py-2.5 shadow-xs">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#006D77] dark:bg-[#83C5BE] animate-pulse" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#006D77] dark:bg-[#83C5BE] animate-pulse [animation-delay:200ms]" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#006D77] dark:bg-[#83C5BE] animate-pulse [animation-delay:400ms]" />
-                  </div>
+            {/* Quick Prompt Suggestion Chips (rendered when messages count is low) */}
+            {messages.length <= 2 && !isLoading && (
+              <div className="pt-2">
+                <p className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 mb-2 px-1">
+                  Suggested inquiries:
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {QUICK_SUGGESTIONS.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() => handleSendMessage(item.prompt)}
+                        className="flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white/90 dark:bg-[#0B1F33] p-2 text-left text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-[#006D77] dark:hover:border-[#83C5BE] hover:bg-[#006D77]/5 transition-all cursor-pointer shadow-2xs"
+                      >
+                        <Icon size={13} className="text-[#006D77] dark:text-[#83C5BE] shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
-              <div ref={messagesEndRef} />
-            </div>
+              </div>
+            )}
 
-            {/* Disclaimer */}
-            <div className="flex items-center gap-1.5 border-t border-border dark:border-[#163656] bg-amber-50/70 dark:bg-amber-950/30 px-3 py-1.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-              <AlertTriangle className="h-3 w-3 shrink-0 text-amber-500 dark:text-amber-400" />
-              <span>AI guidance only — not medical advice. For emergencies call 112.</span>
-            </div>
+            {/* Typing Loader Indicator */}
+            {isLoading && (
+              <div className="flex gap-2.5 justify-start items-center">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#006D77]/10 dark:bg-[#83C5BE]/15 text-[#006D77] dark:text-[#83C5BE]">
+                  <Bot className="h-4 w-4 animate-pulse" />
+                </div>
+                <div className="flex items-center gap-1.5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1F33] px-3.5 py-2 shadow-xs">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#006D77] dark:bg-[#83C5BE] animate-bounce [animation-delay:0ms]" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#006D77] dark:bg-[#83C5BE] animate-bounce [animation-delay:150ms]" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#006D77] dark:bg-[#83C5BE] animate-bounce [animation-delay:300ms]" />
+                  <span className="text-[11px] font-medium text-slate-400 pl-1">Consulting clinical AI...</span>
+                </div>
+              </div>
+            )}
+            <div ref={messagesEndRef} />
+          </div>
 
-            {/* Input */}
-            <form
-              onSubmit={handleSubmit}
-              className="flex items-center gap-2 border-t border-border dark:border-[#163656] p-3 bg-white dark:bg-[#0B1F33]"
+          {/* Clinical Disclaimer Banner */}
+          <div className="flex items-center gap-1.5 border-t border-slate-200/80 dark:border-white/10 bg-amber-50/80 dark:bg-amber-950/30 px-3 py-1.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">
+            <AlertTriangle className="h-3 w-3 shrink-0 text-amber-500" />
+            <span className="truncate">AI guidance only. For medical emergencies call 112 immediately.</span>
+          </div>
+
+          {/* Input Box with Voice & Send */}
+          <form
+            onSubmit={handleSubmit}
+            className="flex items-center gap-2 border-t border-slate-200/80 dark:border-white/10 p-2.5 bg-white dark:bg-[#071626]"
+          >
+            <input
+              ref={inputRef}
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={isListening ? "Listening... Speak now" : "Ask health questions, symptoms, doctors..."}
+              className={`flex-1 rounded-xl border bg-slate-50 dark:bg-[#0B1F33] px-3.5 py-2 text-xs text-[#0B1F33] dark:text-white placeholder:text-slate-400 focus:bg-white dark:focus:bg-[#0B1F33] focus:outline-none focus:ring-2 focus:ring-[#006D77]/20 transition-all ${
+                isListening
+                  ? "border-emerald-500 ring-2 ring-emerald-500/20 bg-emerald-50/50"
+                  : "border-slate-200 dark:border-white/10 focus:border-[#006D77] dark:focus:border-[#83C5BE]"
+              }`}
+              disabled={isLoading}
+            />
+
+            {/* Voice Dictation Button */}
+            <button
+              type="button"
+              onClick={toggleSpeechRecognition}
+              className={`flex h-8.5 w-8.5 items-center justify-center rounded-xl transition-all cursor-pointer ${
+                isListening
+                  ? "bg-rose-500 text-white animate-pulse"
+                  : "bg-slate-100 hover:bg-slate-200 dark:bg-white/10 dark:hover:bg-white/15 text-slate-600 dark:text-slate-300"
+              }`}
+              title={isListening ? "Stop listening" : "Voice input"}
+              aria-label="Voice input"
             >
-              <input
-                ref={inputRef}
-                type="text"
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask me anything about health..."
-                className="flex-1 rounded-xl border border-border dark:border-[#163656] bg-surface-elevated px-3.5 py-2 text-sm text-foreground placeholder:text-muted focus:border-[#006D77] focus:outline-none focus:ring-2 focus:ring-[#83C5BE]/30 transition-colors"
-                disabled={isLoading}
-              />
-              <button
-                type="submit"
-                disabled={isLoading || !input.trim()}
-                className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#006D77] hover:bg-[#00565e] text-white disabled:opacity-40 transition-colors cursor-pointer shrink-0 shadow-xs"
-                aria-label="Send message"
-              >
-                <Send className="h-4 w-4" />
-              </button>
-            </form>
-          </motion.div>
-        )}
-      </AnimatePresence>
+              {isListening ? <MicOff size={14} /> : <Mic size={14} />}
+            </button>
+
+            {/* Send Button */}
+            <button
+              type="submit"
+              disabled={isLoading || !input.trim()}
+              className="flex h-8.5 w-8.5 items-center justify-center rounded-xl bg-gradient-to-r from-[#006D77] to-[#00545C] hover:from-[#005860] hover:to-[#00474F] text-white disabled:opacity-40 transition-all cursor-pointer shadow-xs active:scale-95 shrink-0"
+              aria-label="Send message"
+            >
+              <Send className="h-3.5 w-3.5" />
+            </button>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

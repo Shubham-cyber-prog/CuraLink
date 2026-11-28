@@ -10,13 +10,7 @@ export const sendMessageSchema = z.object({
 
 export const getMessagesQuerySchema = z.object({
   appointmentId: z.string().min(1, 'appointmentId is required'),
-
 }).merge(paginationQuerySchema);
-
-export type SendMessageInput = z.infer<typeof sendMessageSchema>;
-export type GetMessagesQueryInput = z.infer<typeof getMessagesQuerySchema>;
-
-});
 
 export type SendMessageInput = z.infer<typeof sendMessageSchema>;
 export type GetMessagesQueryInput = z.infer<typeof getMessagesQuerySchema>;

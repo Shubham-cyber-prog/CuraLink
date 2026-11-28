@@ -220,14 +220,14 @@ export function AIChatWidget() {
 
   return (
     <div className="print:hidden">
-      {/* ── Floating Launcher Button (Bottom Right Corner) ── */}
+      {/* ── Circular Floating Launcher Button (Bottom Right Corner) ── */}
       {!isOpen && (
-        <div className="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-2">
-          {/* Unread Prompt Bubble */}
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-3">
+          {/* Interactive Speech Bubble Prompt */}
           {hasUnreadAlert && (
             <div
               onClick={() => setIsOpen(true)}
-              className="group flex items-center gap-2 rounded-2xl border border-[#006D77]/30 bg-white/95 dark:bg-[#071626]/95 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 shadow-xl backdrop-blur-md cursor-pointer transition-all hover:scale-[1.02] animate-bounce [animation-duration:3s]"
+              className="group hidden sm:flex items-center gap-2 rounded-2xl border border-[#006D77]/25 dark:border-white/10 bg-white/95 dark:bg-[#071626]/95 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 shadow-[0_8px_24px_-4px_rgba(0,0,0,0.12)] backdrop-blur-md cursor-pointer transition-all hover:scale-[1.02] animate-bounce [animation-duration:3s]"
             >
               <span className="flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
               <span>
@@ -240,41 +240,42 @@ export function AIChatWidget() {
                   setHasUnreadAlert(false);
                 }}
                 className="ml-1 text-slate-400 hover:text-slate-600 dark:hover:text-white"
+                aria-label="Dismiss alert"
               >
-                <X size={13} />
+                <X size={12} />
               </button>
             </div>
           )}
 
-          {/* Main Launcher Pill */}
-          <button
-            type="button"
-            onClick={() => setIsOpen(true)}
-            id="ai-assistant-launcher-btn"
-            className="group relative flex h-13 items-center gap-2.5 rounded-full bg-gradient-to-r from-[#006D77] via-[#005761] to-[#0B1F33] pl-3.5 pr-4.5 text-white shadow-[0_12px_32px_-6px_rgba(0,109,119,0.5)] border border-[#83C5BE]/40 ring-4 ring-[#83C5BE]/20 transition-all duration-200 hover:scale-[1.04] active:scale-[0.98] cursor-pointer"
-            aria-label="Open CuraLink AI Health Assistant"
-          >
-            {/* Glowing Avatar Icon */}
-            <div className="relative flex h-8 w-8 items-center justify-center rounded-full bg-white/15 backdrop-blur-xs border border-white/25">
-              <Bot className="h-4.5 w-4.5 text-[#83C5BE] transition-transform duration-300 group-hover:scale-110" />
-              <span className="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 ring-2 ring-[#006D77]" />
-              </span>
-            </div>
+          {/* Premium Circular Launcher Button */}
+          <div className="group relative flex items-center justify-center">
+            {/* Ambient Pulsing Aura Glow */}
+            <div className="absolute -inset-1 rounded-full bg-gradient-to-tr from-[#006D77] via-[#83C5BE] to-[#0A8894] blur-md opacity-75 group-hover:opacity-100 group-hover:blur-lg transition-all duration-300 animate-pulse pointer-events-none" />
 
-            <div className="text-left">
-              <div className="flex items-center gap-1">
-                <span className="text-xs font-bold tracking-tight text-white">
-                  CuraLink AI
-                </span>
-                <Sparkles className="h-3 w-3 text-amber-300 animate-pulse" />
+            <button
+              type="button"
+              onClick={() => setIsOpen(true)}
+              id="ai-assistant-launcher-btn"
+              className="relative flex h-14 w-14 sm:h-15 sm:w-15 items-center justify-center rounded-full bg-gradient-to-br from-[#006D77] via-[#0A7B87] to-[#042832] text-white shadow-[0_16px_36px_-6px_rgba(0,109,119,0.55)] border-2 border-[#83C5BE]/60 group-hover:border-white transition-all duration-300 group-hover:scale-105 active:scale-95 cursor-pointer"
+              aria-label="Open CuraLink AI Health Assistant"
+              title="Open CuraLink AI Health Assistant"
+            >
+              {/* Concentric subtle inner ring */}
+              <div className="absolute inset-1 rounded-full border border-white/20 pointer-events-none" />
+
+              {/* Bot Icon with Sparkle */}
+              <div className="relative flex items-center justify-center">
+                <Bot className="h-7 w-7 text-white drop-shadow-[0_2px_8px_rgba(255,255,255,0.4)] transition-transform duration-300 group-hover:rotate-12 group-hover:scale-110" />
+                <Sparkles className="absolute -top-1.5 -right-1.5 h-3.5 w-3.5 text-amber-300 animate-pulse" />
               </div>
-              <p className="text-[10px] text-[#83C5BE] font-medium leading-none">
-                Clinical Health Assistant
-              </p>
-            </div>
-          </button>
+
+              {/* Live Online Badge Beacon */}
+              <span className="absolute top-0 right-0 flex h-3.5 w-3.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-80" />
+                <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-emerald-500 ring-2 ring-white dark:ring-[#071626]" />
+              </span>
+            </button>
+          </div>
         </div>
       )}
 

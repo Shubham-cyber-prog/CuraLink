@@ -238,20 +238,6 @@ export class AppointmentService {
       }),
     ]);
 
-        payment: {
-          select: { status: true, amount: true },
-        },
-        prescription: true,
-        review: true,
-      },
-      orderBy: [
-        { scheduledAt: 'asc' },
-        { date: 'asc' },
-        { time: 'asc' },
-      ],
-    });
-
-
     const mapped = appointments.map((apt) => ({
       ...apt,
       type: apt.roomName?.startsWith('IN_PERSON') ? 'IN_PERSON' : 'VIDEO',

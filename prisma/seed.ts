@@ -23,6 +23,8 @@ async function main() {
     where: { email: 'admin@curalink.health' },
     update: {
       role: 'ADMIN',
+      passwordHash: adminPasswordHash,
+      name: 'System Administrator',
     },
     create: {
       name: 'System Administrator',

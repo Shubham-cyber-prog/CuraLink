@@ -9,8 +9,9 @@ import { PasswordStrength } from "./PasswordStrength";
 import { AuthError } from "./AuthError";
 import { GoogleAuthButton } from "./GoogleAuthButton";
 import { TurnstileWidget } from "./TurnstileWidget";
+import { getApiBase } from "@/lib/api";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+const API_BASE = getApiBase();
 
 type RoleOption = "PATIENT" | "DOCTOR";
 

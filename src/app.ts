@@ -109,9 +109,15 @@ app.use(
         return callback(null, true);
       }
 
-      // In local development or testing, allow localhost/127.0.0.1 origins
+      // In local development or testing, allow localhost/127.0.0.1 and LAN IPs (10.x, 192.168.x, 172.x)
       if (env.NODE_ENV !== 'production' || process.env.NODE_ENV !== 'production') {
-        if (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:')) {
+        if (
+          origin.startsWith('http://localhost:') ||
+          origin.startsWith('http://127.0.0.1:') ||
+          origin.startsWith('http://10.') ||
+          origin.startsWith('http://192.168.') ||
+          origin.startsWith('http://172.')
+        ) {
           return callback(null, true);
         }
       }

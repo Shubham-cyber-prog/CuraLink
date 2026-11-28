@@ -4,6 +4,7 @@ import { useGoogleLogin } from "@react-oauth/google";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { getApiBase } from "@/lib/api";
 
 interface GoogleAuthButtonProps {
   label?: string;
@@ -15,7 +16,7 @@ interface GoogleAuthButtonProps {
 export function GoogleAuthButton({ label = "Continue with Google", role, onError, onSuccess }: GoogleAuthButtonProps) {
   const [isLoading, setIsLoading] = useState(false);
   const router = useRouter();
-  const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+  const API_BASE = getApiBase();
 
   const login = useGoogleLogin({
     onSuccess: async (tokenResponse) => {

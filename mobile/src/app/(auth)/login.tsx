@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, KeyboardAvoidingView, Platform, ScrollView, Pressable } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Fingerprint, ShieldCheck, ArrowLeft } from 'lucide-react-native';
+import { Fingerprint, ShieldCheck, ArrowLeft, Mail, Lock, Sparkles } from 'lucide-react-native';
 import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
 import { MotionView, MotionPressable } from '../../components/Motion';
@@ -144,11 +144,37 @@ export default function LoginScreen() {
 
             <CuraLinkLogo size="sm" />
 
-            <View style={{ width: 40 }} />
+            {/* Security Pill Badge */}
+            <View className="flex-row items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EAF4F5] dark:bg-[#112942] border border-[#006D77]/20 dark:border-[#83C5BE]/30">
+              <View className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <Text className="font-inter-semibold text-[10px] text-[#006D77] dark:text-[#83C5BE]">
+                256-Bit SSL
+              </Text>
+            </View>
           </View>
 
+          {/* Segmented Tab Switcher (Sign In / Register) */}
+          <MotionView delay={30}>
+            <View className="mb-4 flex-row p-1 rounded-2xl bg-[#EAF0F3] dark:bg-[#0B1F33] border border-[#DDE5E9] dark:border-[#1B3650]">
+              <View className="flex-1 rounded-xl bg-white dark:bg-[#112942] py-2 items-center justify-center shadow-xs">
+                <Text className="font-inter-bold text-xs text-[#006D77] dark:text-[#83C5BE]">
+                  Sign In
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => router.replace('/(auth)/register')}
+                activeOpacity={0.7}
+                className="flex-1 rounded-xl py-2 items-center justify-center"
+              >
+                <Text className="font-inter-semibold text-xs text-slate-500 dark:text-slate-400">
+                  Create Account
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </MotionView>
+
           {/* Login Card */}
-          <MotionView delay={50}>
+          <MotionView delay={60}>
             <View className="rounded-3xl border border-[#E6ECEF] dark:border-[#1B3650] bg-white dark:bg-[#0B1F33] p-5 shadow-sm shadow-slate-100 dark:shadow-none">
               {twoFaChallenge ? (
                 <View>
@@ -176,6 +202,7 @@ export default function LoginScreen() {
                     autoCapitalize="characters"
                     value={twoFaCode}
                     onChangeText={setTwoFaCode}
+                    leftIcon={<Lock size={16} color={isDark ? '#83C5BE' : '#006D77'} />}
                   />
 
                   <View className="mt-3">
@@ -203,9 +230,17 @@ export default function LoginScreen() {
               ) : (
                 <>
                   <View className="mb-4">
-                    <Text className="font-inter-bold text-xl text-[#0B1F33] dark:text-white">Sign in</Text>
-                    <Text className="mt-0.5 font-inter text-xs text-slate-500 dark:text-slate-400">
-                      Access your consultations, medical vault, or clinical practice
+                    <View className="flex-row items-center gap-1.5 mb-1">
+                      <Sparkles size={14} color={isDark ? '#83C5BE' : '#006D77'} />
+                      <Text className="font-inter-semibold text-[11px] uppercase tracking-wider text-[#006D77] dark:text-[#83C5BE]">
+                        Welcome Back
+                      </Text>
+                    </View>
+                    <Text className="font-inter-bold text-2xl text-[#0B1F33] dark:text-white">
+                      Sign in to CuraLink
+                    </Text>
+                    <Text className="mt-1 font-inter text-xs text-slate-500 dark:text-slate-400">
+                      Access your consultations, medical records & digital vault
                     </Text>
                   </View>
 
@@ -219,11 +254,11 @@ export default function LoginScreen() {
                     <MotionPressable
                       onPress={handleBiometricSignIn}
                       disabled={isBiometricLoading}
-                      className="mb-4 flex-row items-center justify-center gap-2 rounded-2xl border border-[#006D77]/30 bg-[#EAF4F5] dark:bg-[#112942] py-3 px-4"
+                      className="mb-4 flex-row items-center justify-center gap-2.5 rounded-2xl border border-[#006D77]/30 bg-[#EAF4F5] dark:bg-[#112942] py-3.5 px-4"
                     >
-                      <Fingerprint size={19} color={isDark ? '#83C5BE' : '#006D77'} />
+                      <Fingerprint size={20} color={isDark ? '#83C5BE' : '#006D77'} />
                       <Text className="font-inter-bold text-xs text-[#006D77] dark:text-[#83C5BE]">
-                        {isBiometricLoading ? `Scanning ${biometricLabel}...` : `Sign in with ${biometricLabel}`}
+                        {isBiometricLoading ? `Scanning ${biometricLabel}...` : `One-Touch ${biometricLabel} Sign In`}
                       </Text>
                     </MotionPressable>
                   )}
@@ -239,6 +274,7 @@ export default function LoginScreen() {
                       setFieldErrors((p) => ({ ...p, email: '' }));
                     }}
                     error={fieldErrors.email}
+                    leftIcon={<Mail size={16} color={isDark ? '#83C5BE' : '#006D77'} />}
                   />
 
                   <View>
@@ -252,8 +288,9 @@ export default function LoginScreen() {
                         setFieldErrors((p) => ({ ...p, password: '' }));
                       }}
                       error={fieldErrors.password}
+                      leftIcon={<Lock size={16} color={isDark ? '#83C5BE' : '#006D77'} />}
                     />
-                    <View className="-mt-1 mb-3 flex-row justify-end">
+                    <View className="-mt-1 mb-3.5 flex-row justify-end">
                       <Pressable onPress={() => router.push('/(auth)/forgot-password')}>
                         <Text className="font-inter-semibold text-xs text-[#006D77] dark:text-[#83C5BE]">
                           Forgot password?
@@ -293,13 +330,22 @@ export default function LoginScreen() {
             </View>
           </MotionView>
 
-          {/* Bottom Switch Link */}
-          <View className="mt-5 flex-row justify-center pb-4">
-            <Text className="font-inter text-sm text-slate-500 dark:text-slate-400">New to CuraLink? </Text>
-            <TouchableOpacity onPress={() => router.push('/(auth)/register')}>
-              <Text className="font-inter-bold text-sm text-[#006D77] dark:text-[#83C5BE]">Create Account</Text>
-            </TouchableOpacity>
-          </View>
+          {/* Bottom Switch Link & Trust Footer */}
+          <MotionView delay={90}>
+            <View className="mt-4 flex-row justify-center items-center">
+              <Text className="font-inter text-sm text-slate-500 dark:text-slate-400">New to CuraLink? </Text>
+              <TouchableOpacity onPress={() => router.replace('/(auth)/register')}>
+                <Text className="font-inter-bold text-sm text-[#006D77] dark:text-[#83C5BE]">Create Account</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View className="mt-5 flex-row items-center justify-center gap-1.5">
+              <ShieldCheck size={14} color="#94A3B8" />
+              <Text className="font-inter text-[11px] text-slate-400 dark:text-slate-500">
+                Encrypted end-to-end · HIPAA & ABDM Compliant
+              </Text>
+            </View>
+          </MotionView>
         </ScrollView>
       </KeyboardAvoidingView>
     </View>

@@ -7,9 +7,10 @@ interface InputProps extends TextInputProps {
   label?: string;
   error?: string;
   isPassword?: boolean;
+  leftIcon?: React.ReactNode;
 }
 
-export function Input({ label, error, isPassword, className = '', ...props }: InputProps) {
+export function Input({ label, error, isPassword, leftIcon, className = '', ...props }: InputProps) {
   const { isDark } = useTheme();
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
@@ -23,7 +24,7 @@ export function Input({ label, error, isPassword, className = '', ...props }: In
       )}
 
       <View
-        className={`flex-row items-center rounded-2xl border px-4 py-3 bg-[#F4F7F8] dark:bg-[#06101B] ${
+        className={`flex-row items-center rounded-2xl border px-3.5 py-3 bg-[#F4F7F8] dark:bg-[#06101B] ${
           error
             ? 'border-rose-500'
             : isFocused
@@ -31,6 +32,8 @@ export function Input({ label, error, isPassword, className = '', ...props }: In
             : 'border-[#E2E9EC] dark:border-[#1B3650]'
         }`}
       >
+        {leftIcon && <View className="mr-2.5 items-center justify-center">{leftIcon}</View>}
+
         <TextInput
           className="flex-1 font-inter text-sm text-[#0B1F33] dark:text-white py-0"
           placeholderTextColor={isDark ? '#64748B' : '#94A3B8'}

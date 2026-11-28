@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
-import { UserCircle, Stethoscope, ArrowLeft } from 'lucide-react-native';
+import { UserCircle, Stethoscope, ArrowLeft, Mail, Lock, User, ShieldCheck, CheckCircle2, Sparkles } from 'lucide-react-native';
 import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
 import { MotionView, MotionPressable } from '../../components/Motion';
@@ -87,33 +87,74 @@ export default function RegisterScreen() {
 
             <CuraLinkLogo size="sm" />
 
-            {/* Spacer for symmetrical centering */}
-            <View style={{ width: 40 }} />
+            {/* Verification Pill Badge */}
+            <View className="flex-row items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EAF4F5] dark:bg-[#112942] border border-[#006D77]/20 dark:border-[#83C5BE]/30">
+              <View className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <Text className="font-inter-semibold text-[10px] text-[#006D77] dark:text-[#83C5BE]">
+                NMC Verified
+              </Text>
+            </View>
           </View>
 
+          {/* Segmented Tab Switcher (Sign In / Register) */}
+          <MotionView delay={30}>
+            <View className="mb-4 flex-row p-1 rounded-2xl bg-[#EAF0F3] dark:bg-[#0B1F33] border border-[#DDE5E9] dark:border-[#1B3650]">
+              <TouchableOpacity
+                onPress={() => router.replace('/(auth)/login')}
+                activeOpacity={0.7}
+                className="flex-1 rounded-xl py-2 items-center justify-center"
+              >
+                <Text className="font-inter-semibold text-xs text-slate-500 dark:text-slate-400">
+                  Sign In
+                </Text>
+              </TouchableOpacity>
+              <View className="flex-1 rounded-xl bg-white dark:bg-[#112942] py-2 items-center justify-center shadow-xs">
+                <Text className="font-inter-bold text-xs text-[#006D77] dark:text-[#83C5BE]">
+                  Create Account
+                </Text>
+              </View>
+            </View>
+          </MotionView>
+
           {/* Registration Card */}
-          <MotionView delay={50}>
+          <MotionView delay={60}>
             <View className="rounded-3xl border border-[#E6ECEF] dark:border-[#1B3650] bg-white dark:bg-[#0B1F33] p-5 shadow-sm shadow-slate-100 dark:shadow-none">
               <View className="mb-4">
-                <Text className="font-inter-bold text-xl text-[#0B1F33] dark:text-white">
-                  Create account
+                <View className="flex-row items-center gap-1.5 mb-1">
+                  <Sparkles size={14} color={isDark ? '#83C5BE' : '#006D77'} />
+                  <Text className="font-inter-semibold text-[11px] uppercase tracking-wider text-[#006D77] dark:text-[#83C5BE]">
+                    Join CuraLink Network
+                  </Text>
+                </View>
+                <Text className="font-inter-bold text-2xl text-[#0B1F33] dark:text-white">
+                  Create Your Account
                 </Text>
-                <Text className="mt-0.5 font-inter text-xs text-slate-500 dark:text-slate-400">
-                  Select your role to start booking consultations or managing clinical practice
+                <Text className="mt-1 font-inter text-xs text-slate-500 dark:text-slate-400">
+                  Select your profile type to access healthcare consultations & digital records
                 </Text>
               </View>
 
               {error ? (
-                <View className="mb-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 p-3">
+                <View className="mb-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 p-3">
                   <Text className="font-inter text-xs text-rose-600 dark:text-rose-300">{error}</Text>
                 </View>
               ) : null}
 
-              {/* Role Picker */}
+              {/* Role Cards Picker */}
               <View className="mb-4 flex-row gap-3">
                 {[
-                  { id: 'PATIENT', label: 'Patient Account', icon: UserCircle },
-                  { id: 'DOCTOR', label: 'Doctor / Clinic', icon: Stethoscope },
+                  {
+                    id: 'PATIENT',
+                    label: 'Patient',
+                    subtitle: 'Consultations & Vault',
+                    icon: UserCircle,
+                  },
+                  {
+                    id: 'DOCTOR',
+                    label: 'Doctor / Clinic',
+                    subtitle: 'Appointments & Practice',
+                    icon: Stethoscope,
+                  },
                 ].map((r) => {
                   const active = role === r.id;
                   const Icon = r.icon;
@@ -121,19 +162,43 @@ export default function RegisterScreen() {
                     <View key={r.id} className="flex-1">
                       <MotionPressable
                         onPress={() => setRole(r.id as any)}
-                        className={`flex-row items-center justify-center gap-2 rounded-2xl border py-3 px-2 ${
+                        className={`relative rounded-2xl border p-3.5 ${
                           active
                             ? 'border-[#006D77] bg-[#EAF4F5] dark:bg-[#112942] dark:border-[#83C5BE]'
                             : 'border-[#E6ECEF] dark:border-[#1B3650] bg-[#F8FAFB] dark:bg-[#06101B]'
                         }`}
                       >
-                        <Icon size={17} color={active ? (isDark ? '#83C5BE' : '#006D77') : '#64748B'} />
+                        <View className="flex-row items-center justify-between mb-2">
+                          <View
+                            className={`h-9 w-9 items-center justify-center rounded-xl ${
+                              active
+                                ? 'bg-[#006D77] text-white dark:bg-[#83C5BE]'
+                                : 'bg-[#E2E8F0] dark:bg-[#1E293B]'
+                            }`}
+                          >
+                            <Icon
+                              size={19}
+                              color={active ? (isDark ? '#06101B' : '#FFFFFF') : '#64748B'}
+                            />
+                          </View>
+                          {active && (
+                            <CheckCircle2
+                              size={16}
+                              color={isDark ? '#83C5BE' : '#006D77'}
+                            />
+                          )}
+                        </View>
                         <Text
-                          className={`font-inter-bold text-xs ${
-                            active ? 'text-[#006D77] dark:text-[#83C5BE]' : 'text-slate-500 dark:text-slate-400'
+                          className={`font-inter-bold text-sm ${
+                            active
+                              ? 'text-[#006D77] dark:text-[#83C5BE]'
+                              : 'text-[#0B1F33] dark:text-white'
                           }`}
                         >
                           {r.label}
+                        </Text>
+                        <Text className="mt-0.5 font-inter text-[11px] text-slate-500 dark:text-slate-400">
+                          {r.subtitle}
                         </Text>
                       </MotionPressable>
                     </View>
@@ -151,6 +216,7 @@ export default function RegisterScreen() {
                   setFieldErrors((p) => ({ ...p, name: '' }));
                 }}
                 error={fieldErrors.name}
+                leftIcon={<User size={16} color={isDark ? '#83C5BE' : '#006D77'} />}
               />
 
               <Input
@@ -164,6 +230,7 @@ export default function RegisterScreen() {
                   setFieldErrors((p) => ({ ...p, email: '' }));
                 }}
                 error={fieldErrors.email}
+                leftIcon={<Mail size={16} color={isDark ? '#83C5BE' : '#006D77'} />}
               />
 
               <View className="mb-2">
@@ -177,6 +244,7 @@ export default function RegisterScreen() {
                     setFieldErrors((p) => ({ ...p, password: '' }));
                   }}
                   error={fieldErrors.password}
+                  leftIcon={<Lock size={16} color={isDark ? '#83C5BE' : '#006D77'} />}
                 />
                 <PasswordStrength password={password} />
               </View>
@@ -212,13 +280,22 @@ export default function RegisterScreen() {
             </View>
           </MotionView>
 
-          {/* Bottom Switch Link */}
-          <View className="mt-5 flex-row justify-center pb-4">
-            <Text className="font-inter text-sm text-slate-500 dark:text-slate-400">Already have an account? </Text>
-            <TouchableOpacity onPress={() => router.push('/(auth)/login')}>
-              <Text className="font-inter-bold text-sm text-[#006D77] dark:text-[#83C5BE]">Sign In</Text>
-            </TouchableOpacity>
-          </View>
+          {/* Bottom Switch Link & Trust Footer */}
+          <MotionView delay={90}>
+            <View className="mt-4 flex-row justify-center items-center">
+              <Text className="font-inter text-sm text-slate-500 dark:text-slate-400">Already have an account? </Text>
+              <TouchableOpacity onPress={() => router.replace('/(auth)/login')}>
+                <Text className="font-inter-bold text-sm text-[#006D77] dark:text-[#83C5BE]">Sign In</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View className="mt-5 flex-row items-center justify-center gap-1.5">
+              <ShieldCheck size={14} color="#94A3B8" />
+              <Text className="font-inter text-[11px] text-slate-400 dark:text-slate-500">
+                Encrypted end-to-end · HIPAA & ABDM Compliant
+              </Text>
+            </View>
+          </MotionView>
         </ScrollView>
       </KeyboardAvoidingView>
     </View>

@@ -102,17 +102,22 @@
   }
 }
 @keyframes marquee {
-  0% { transform: translateX(0%); }
-  100% { transform: translateX(-50%); }
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
 }
 
 .animate-marquee {
   display: flex;
-  width: max-content;
-  animation: marquee 35s linear infinite;
+  animation: marquee 32s linear infinite;
+  will-change: transform;
 }
 
-.animate-marquee:hover {
+.animate-marquee:hover,
+.group:hover .animate-marquee {
   animation-play-state: paused;
 }
 

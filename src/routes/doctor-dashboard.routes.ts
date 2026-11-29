@@ -361,7 +361,7 @@ router.get('/earnings', async (req: Request, res: Response, next: NextFunction) 
           ? 'Debit/Credit Card'
           : 'Online Gateway',
         status: 'SETTLED',
-        consultationType: p.appointment?.type || 'HD Video Consult',
+        consultationType: p.appointment?.roomName?.startsWith('IN_PERSON') ? 'Clinic Visit' : 'HD Video Consult',
       }));
     } else {
       const sampleNames = ['Ramesh Gupta', 'Priya Sharma', 'Ananya Deshmukh', 'Vikram Patel', 'Suresh Nair'];

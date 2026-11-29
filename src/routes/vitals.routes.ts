@@ -7,9 +7,6 @@ import { validateRequest } from '../middleware/validate.middleware';
 import { createVitalLogSchema } from '../validators/vitals.validator';
 import { parsePaginationParams, buildPaginatedResponse } from '../validators/pagination.validator';
 
-import { parsePaginationParams, buildPaginatedResponse } from '../validators/pagination.validator';
-
-
 const router = Router();
 
 // Protect all vitals routes with authentication

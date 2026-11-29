@@ -10,6 +10,8 @@ import {
 
 export interface CreateAppointmentInput {
   doctorId: string;
+  type?: 'VIDEO' | 'IN_PERSON';
+  mode?: 'VIDEO' | 'IN_PERSON';
   date?: string;
   time?: string;
   scheduledAt?: string; // ISO 8601 UTC timestamp

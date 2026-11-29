@@ -58,7 +58,7 @@ export class LabController {
 
       const booking = labService.createBooking({
         userId,
-        patientName: patientName || req.user?.name || 'Valued Patient',
+        patientName: patientName || 'Valued Patient',
         patientPhone: patientPhone || (req.user as any)?.phone || '+91 9876543210',
         packageId,
         collectionAddress: collectionAddress.trim(),

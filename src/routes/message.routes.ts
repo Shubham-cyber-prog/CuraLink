@@ -6,9 +6,6 @@ import { validateRequest } from '../middleware/validate.middleware';
 import { sendMessageSchema, getMessagesQuerySchema } from '../validators/message.validator';
 import { parsePaginationParams, buildPaginatedResponse } from '../validators/pagination.validator';
 
-import { parsePaginationParams, buildPaginatedResponse } from '../validators/pagination.validator';
-
-
 const router = Router();
 
 // Protect all messaging routes
@@ -76,9 +73,6 @@ router.get(
     try {
       const appointmentId = String(req.query.appointmentId);
       const { limit, page, cursor, skip } = parsePaginationParams(req.query);
-
-      const { limit, page, cursor, skip } = parsePaginationParams(req.query);
-
 
       const access = await getAppointmentAndCheckAccess(appointmentId, req.user!.id, req.user!.role);
       if (!access.appointment) {

@@ -79,6 +79,7 @@ export default function DoctorEarningsPage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isWithdrawing, setIsWithdrawing] = useState(false);
   const [withdrawSuccess, setWithdrawSuccess] = useState(false);
+  const [settlementReference, setSettlementReference] = useState<string | null>(null);
   const [hoveredPointIndex, setHoveredPointIndex] = useState<number | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>("Just now");
 
@@ -255,6 +256,7 @@ export default function DoctorEarningsPage() {
     setTimeout(() => {
       setIsWithdrawing(false);
       setWithdrawSuccess(true);
+      setSettlementReference(`IMPS-${Date.now().toString().slice(-8)}`);
       setData((prev) => ({ ...prev, pendingPayout: 0 }));
       setTimeout(() => setWithdrawSuccess(false), 5000);
     }, 1200);
@@ -375,7 +377,7 @@ export default function DoctorEarningsPage() {
             >
               <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
               <span>
-                Instant payout successfully dispatched via IMPS to your HDFC Bank account (•••• 8492). Settlement reference ID: IMPS-{Date.now().toString().slice(-8)}.
+                Instant payout successfully dispatched via IMPS to your HDFC Bank account (•••• 8492). Settlement reference ID: {settlementReference}.
               </span>
             </motion.div>
           )}

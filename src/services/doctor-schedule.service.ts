@@ -208,13 +208,24 @@ export class DoctorScheduleService {
         date,
         status: { not: 'CANCELLED' },
       },
-      select: { time: true, scheduledAt: true, endTime: true },
+      select: { time: true, scheduledAt: true, endTime: true, status: true, createdAt: true },
     });
 
     const bookedSlots: string[] = [];
     const availableSlots: string[] = [];
     const nowMs = Date.now();
     const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const PENDING_TIMEOUT_MS = 15 * 60 * 1000;
+
+    // Stale abandoned PENDING appointments (> 15 mins) should not block the doctor's calendar
+    const activeBookings = bookedAppointments.filter((appt) => {
+      const anyAppt = appt as { status?: string; createdAt?: Date };
+      if (anyAppt.status === 'CANCELLED') return false;
+      if (anyAppt.status === 'PENDING' && anyAppt.createdAt) {
+        return nowMs - new Date(anyAppt.createdAt).getTime() <= PENDING_TIMEOUT_MS;
+      }
+      return true;
+    });
 
     for (const slot of allSlots) {
       const slotStartUtc = zonedTimeToUtc(date, slot, timezone);
@@ -223,7 +234,7 @@ export class DoctorScheduleService {
       const slotDurationMs = (config.slotDurationMinutes || 30) * 60 * 1000;
       const slotEndUtc = new Date(slotStartUtc.getTime() + slotDurationMs);
 
-      const isBooked = bookedAppointments.some((appt) => {
+      const isBooked = activeBookings.some((appt) => {
         if (appt.scheduledAt && appt.endTime) {
           return isIntervalOverlapping(slotStartUtc, slotEndUtc, appt.scheduledAt, appt.endTime);
         }

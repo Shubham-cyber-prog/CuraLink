@@ -18,6 +18,10 @@ export interface UPIQRDetails {
   clinicAddress?: string;
   medicalLicenseNumber?: string;
   qrImage: string;
+  uploadedQrImage?: string | null;
+  uploadedQrLabel?: string | null;
+  hasUploadedQr?: boolean;
+  hasDirectUpiVpa?: boolean;
   upiUri: string;
   intentLinks: {
     generic: string;
@@ -27,7 +31,7 @@ export interface UPIQRDetails {
     bhim: string;
   };
   zeroCommission: boolean;
-  settlementType: 'DIRECT_DOCTOR_VPA' | 'DIRECT_BANK_SETTLEMENT';
+  settlementType: 'DIRECT_DOCTOR_VPA' | 'DIRECT_DOCTOR_SCANNER' | 'DIRECT_BANK_SETTLEMENT';
 }
 
 export class UPIPayService {
@@ -108,11 +112,22 @@ export class UPIPayService {
       doctorProfile?.consultationFee ?? 500,
       doctorProfile?.city || 'New Delhi'
     );
+    const customQr = await doctorPayoutService.getDoctorCustomQr([
+      appointment.doctorId || '',
+      doctorProfile?.userId || '',
+      doctorProfile?.id || '',
+    ]);
 
     const amount = doctorProfile?.consultationFee ?? payoutSettings.consultationFee ?? 500;
-    // Route to doctor's or hospital's direct UPI VPA if configured, else fallback to platform VPA
-    const vpa = payoutSettings.payoutUpiId || env.UPIPAY_VPA || 'curalink.health@okaxis';
-    const isDirectDoctor = Boolean(payoutSettings.payoutUpiId && payoutSettings.payoutUpiId !== env.UPIPAY_VPA);
+    const defaultPlatformVpa = env.UPIPAY_VPA || 'curalink.health@okaxis';
+    const hasUploadedQr = Boolean(customQr.qrImage);
+    const isDirectDoctorVpa = Boolean(
+      payoutSettings.payoutUpiId && payoutSettings.payoutUpiId.trim() !== '' && payoutSettings.payoutUpiId !== defaultPlatformVpa
+    );
+    // Only use platform fallback VPA for QR SDK when doctor has neither uploaded a scanner nor entered a custom VPA
+    const vpa = payoutSettings.payoutUpiId && payoutSettings.payoutUpiId.trim() !== ''
+      ? payoutSettings.payoutUpiId.trim()
+      : defaultPlatformVpa;
 
     const doctorRawName = doctorProfile?.user?.name || 'Doctor';
     const doctorName = doctorRawName.startsWith('Dr.') ? doctorRawName : `Dr. ${doctorRawName}`;
@@ -125,7 +140,7 @@ export class UPIPayService {
 
     const note = `Cons with ${doctorName}`.slice(0, 28);
 
-    // Call UPIPay SDK to generate locked fixed-amount QR code
+    // Call UPIPay SDK to generate locked fixed-amount QR code & intent links when VPA is available
     const qrResult = await generateUPIQR({
       vpa,
       name: merchantName,
@@ -135,7 +150,7 @@ export class UPIPayService {
       mode: 'fixed',
     });
 
-    // Build intent links for mobile UPI applications
+    // Build intent links for mobile UPI applications (only route intents if custom VPA or default non-scanner checkout)
     const intentLinks = buildIntentLinks(qrResult.upiUri);
 
     // Upsert pending payment record in database
@@ -157,23 +172,35 @@ export class UPIPayService {
       },
     });
 
+    const settlementType: UPIQRDetails['settlementType'] = isDirectDoctorVpa
+      ? 'DIRECT_DOCTOR_VPA'
+      : hasUploadedQr
+      ? 'DIRECT_DOCTOR_SCANNER'
+      : 'DIRECT_BANK_SETTLEMENT';
+
     return {
       appointmentId,
       orderId,
       amount,
       currency: 'INR',
-      vpa,
+      vpa: !isDirectDoctorVpa && hasUploadedQr ? 'Direct Clinic QR Scanner' : vpa,
       merchantName,
       doctorName,
       doctorSpecialty: doctorProfile?.specialization || 'Clinical Specialist',
       hospitalName,
       clinicAddress: payoutSettings.clinicAddress || doctorProfile?.city || 'New Delhi',
       medicalLicenseNumber: doctorProfile?.medicalLicenseNumber || 'NMC-TELEHEALTH-VERIFIED',
-      qrImage: qrResult.qrImage,
-      upiUri: qrResult.upiUri,
-      intentLinks,
+      qrImage: customQr.qrImage && !isDirectDoctorVpa ? customQr.qrImage : qrResult.qrImage,
+      uploadedQrImage: customQr.qrImage,
+      uploadedQrLabel: customQr.qrLabel || payoutSettings.customQrLabel || 'Clinic Payment Scanner',
+      hasUploadedQr,
+      hasDirectUpiVpa: isDirectDoctorVpa || (!hasUploadedQr && !doctorPayoutService.hasCustomPayoutConfig(doctorProfile?.bio)),
+      upiUri: !isDirectDoctorVpa && hasUploadedQr ? '' : qrResult.upiUri,
+      intentLinks: !isDirectDoctorVpa && hasUploadedQr
+        ? { generic: '', phonepe: '', gpay: '', paytm: '', bhim: '' }
+        : intentLinks,
       zeroCommission: true,
-      settlementType: isDirectDoctor ? 'DIRECT_DOCTOR_VPA' : 'DIRECT_BANK_SETTLEMENT',
+      settlementType,
     };
   }
 
@@ -232,39 +259,17 @@ export class UPIPayService {
 
     // If already confirmed, return idempotently
     if (appointment.status === 'CONFIRMED' && paymentRecord?.status === 'SUCCESS') {
-      const docProfile = appointment.doctor;
-      const pSettings = doctorPayoutService.parsePayoutConfig(
-        docProfile?.bio,
-        amount,
-        docProfile?.city || 'New Delhi'
-      );
-      const docRawName = docProfile?.user?.name || 'Specialist';
-      const docName = docRawName.startsWith('Dr.') ? docRawName : `Dr. ${docRawName}`;
-      const hospName = pSettings.hospitalName || 'CuraLink Healthcare Network';
-      const clAddress = pSettings.clinicAddress || docProfile?.city || 'New Delhi';
-
       return {
         success: true,
-        receipt: {
-          transactionId: paymentRecord.razorpayPaymentId || `UPIPAY-${orderId}`,
-          orderId,
-          invoiceNumber: `INV-${new Date().getFullYear()}-${orderId.replace(/[^a-zA-Z0-9]/g, '').slice(-8)}`,
+        receipt: this.buildUPIReceipt({
+          appointment,
           amount,
-          currency: 'INR',
-          method: 'UPI',
-          methodDetail: upiId || utr || `Direct UPI (${pSettings.payoutUpiId || 'CuraLink'})`,
-          doctorName: docName,
-          doctorSpecialty: docProfile?.specialization || 'Clinical Specialist',
-          medicalLicenseNumber: docProfile?.medicalLicenseNumber || 'NMC-TELEHEALTH-VERIFIED',
-          hospitalName: hospName,
-          clinicAddress: clAddress,
-          patientName: appointment.user?.name || 'Valued Patient',
-          patientEmail: appointment.user?.email || '',
-          consultationType: appointment.roomUrl ? 'Encrypted Video Telehealth Consultation' : 'Clinical Medical Consultation',
-          date: appointment.date,
-          time: appointment.time,
+          orderId,
+          transactionId: paymentRecord.razorpayPaymentId || `UPIPAY-${orderId}`,
           paidAt: paymentRecord.updatedAt.toISOString(),
-        },
+          upiId,
+          utr,
+        }),
       };
     }
 
@@ -368,6 +373,36 @@ export class UPIPayService {
       console.error('[UPIPayService] Error importing email service:', err);
     }
 
+    const receipt = this.buildUPIReceipt({
+      appointment,
+      amount,
+      orderId,
+      transactionId,
+      paidAt: updatedPayment.updatedAt.toISOString(),
+      upiId,
+      utr,
+    });
+
+    return {
+      success: true,
+      payment: updatedPayment,
+      receipt,
+    };
+  }
+
+  /**
+   * Build standardized GST/telehealth UPI receipt payload for doctor & patient records.
+   */
+  private buildUPIReceipt(params: {
+    appointment: any;
+    amount: number;
+    orderId: string;
+    transactionId: string;
+    paidAt: string;
+    upiId?: string;
+    utr?: string;
+  }) {
+    const { appointment, amount, orderId, transactionId, paidAt, upiId, utr } = params;
     const doctorProfile = appointment.doctor;
     const payoutSettings = doctorPayoutService.parsePayoutConfig(
       doctorProfile?.bio,
@@ -380,14 +415,24 @@ export class UPIPayService {
     const clinicAddress = payoutSettings.clinicAddress || doctorProfile?.city || 'New Delhi';
     const invoiceNumber = `INV-${new Date().getFullYear()}-${orderId.replace(/[^a-zA-Z0-9]/g, '').slice(-8)}`;
 
-    const receipt = {
+    const methodDetail =
+      upiId ||
+      (utr
+        ? `UTR: ${utr}`
+        : payoutSettings.payoutUpiId
+        ? `Direct UPI to ${payoutSettings.payoutUpiId}`
+        : payoutSettings.hasCustomQr
+        ? `Clinic QR Scanner (${doctorName})`
+        : 'Direct UPI to CuraLink');
+
+    return {
       transactionId,
       orderId,
       invoiceNumber,
       amount,
       currency: 'INR',
       method: 'UPI',
-      methodDetail: upiId || (utr ? `UTR: ${utr}` : `Direct UPI to ${payoutSettings.payoutUpiId || 'CuraLink'}`),
+      methodDetail,
       doctorName,
       doctorSpecialty: doctorProfile?.specialization || 'Clinical Specialist',
       medicalLicenseNumber: doctorProfile?.medicalLicenseNumber || 'NMC-TELEHEALTH-VERIFIED',
@@ -395,16 +440,12 @@ export class UPIPayService {
       clinicAddress,
       patientName: appointment.user?.name || 'Valued Patient',
       patientEmail: appointment.user?.email || '',
-      consultationType: appointment.roomUrl ? 'Encrypted Video Telehealth Consultation' : 'Clinical Medical Consultation',
+      consultationType: appointment.roomUrl
+        ? 'Encrypted Video Telehealth Consultation'
+        : 'Clinical Medical Consultation',
       date: appointment.date,
       time: appointment.time,
-      paidAt: updatedPayment.updatedAt.toISOString(),
-    };
-
-    return {
-      success: true,
-      payment: updatedPayment,
-      receipt,
+      paidAt,
     };
   }
 }

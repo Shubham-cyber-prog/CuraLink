@@ -1,4 +1,5 @@
 import { upipayService } from '../../src/services/upipay.service';
+import { doctorPayoutService } from '../../src/services/doctor-payout.service';
 import { prisma } from '../../src/lib/prisma';
 
 jest.mock('../../src/lib/prisma', () => {
@@ -11,6 +12,10 @@ jest.mock('../../src/lib/prisma', () => {
     appointment: {
       findUnique: jest.fn(),
       update: jest.fn(),
+    },
+    auditLog: {
+      findFirst: jest.fn().mockResolvedValue(null),
+      create: jest.fn().mockResolvedValue({ id: 'audit-1' }),
     },
   };
   mockInstance.$transaction = jest.fn((input: any) =>
@@ -170,5 +175,67 @@ describe('UPIPay Zero-Commission Service Unit Tests', () => {
     expect(result.receipt.method).toBe('UPI');
     expect(result.receipt.transactionId).toContain('409182394821');
     expect(prisma.$transaction).toHaveBeenCalled();
+  });
+
+  it('should serve doctor uploaded clinic QR scanner directly without falling back to platform VPA when doctor uses Scanner Mode', async () => {
+    const sampleScannerDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+    ((prisma as any).auditLog.findFirst as jest.Mock).mockResolvedValueOnce({
+      metadata: JSON.stringify({
+        qrImage: sampleScannerDataUrl,
+        qrLabel: 'Dr. Roy Clinic PhonePe QR',
+      }),
+    });
+
+    (prisma.appointment.findUnique as jest.Mock).mockResolvedValueOnce({
+      id: 'apt-301',
+      userId: 'user-pat-4',
+      doctorId: 'doc-301',
+      date: '2026-12-06',
+      time: '04:00 PM',
+      status: 'PENDING',
+      doctor: {
+        id: 'prof-301',
+        userId: 'doc-301',
+        consultationFee: 650,
+        specialization: 'Dermatology',
+        city: 'Kolkata',
+        bio: 'Skin & Laser Clinic\n\n<!--CURALINK_PAYOUT_CONFIG:{"payoutUpiId":"","hasCustomQr":true,"customQrLabel":"Dr. Roy Clinic PhonePe QR","payoutMode":"DIRECT_UPI"}-->',
+        user: { name: 'Rohan Roy' },
+      },
+    });
+
+    (prisma.payment.upsert as jest.Mock).mockResolvedValueOnce({
+      id: 'pay-301',
+      appointmentId: 'apt-301',
+      amount: 650,
+      currency: 'INR',
+      status: 'PENDING',
+    });
+
+    const result = await upipayService.generateAppointmentQR('user-pat-4', 'apt-301');
+
+    expect(result.settlementType).toBe('DIRECT_DOCTOR_SCANNER');
+    expect(result.hasUploadedQr).toBe(true);
+    expect(result.hasDirectUpiVpa).toBe(false);
+    expect(result.uploadedQrImage).toBe(sampleScannerDataUrl);
+    expect(result.uploadedQrLabel).toBe('Dr. Roy Clinic PhonePe QR');
+    expect(result.qrImage).toBe(sampleScannerDataUrl);
+    expect(result.intentLinks.phonepe).toBe('');
+  });
+
+  it('should validate uploaded QR image formats and reject dangerous or invalid payloads', () => {
+    const validPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    expect(doctorPayoutService.validateQrDataUrl(validPng)).toBe(validPng);
+
+    expect(() =>
+      doctorPayoutService.validateQrDataUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=')
+    ).toThrow(/PNG, JPG, or WEBP/i);
+
+    expect(() =>
+      doctorPayoutService.validateQrDataUrl('not-a-valid-image')
+    ).toThrow(/PNG, JPG, or WEBP/i);
   });
 });

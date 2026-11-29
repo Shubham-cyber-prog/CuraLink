@@ -35,3 +35,17 @@ export const updateAppointmentStatusSchema = z.object({
 
 export type UpdateAppointmentStatusInput = z.infer<typeof updateAppointmentStatusSchema>;
 
+export const rescheduleAppointmentSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be in YYYY-MM-DD format'),
+  time: z.string().regex(/^\d{1,2}:\d{2}(\s?(AM|PM))?$/i, 'Time must be in a valid format (e.g., 10:00 AM or 14:30)'),
+  timezone: z
+    .string()
+    .refine((tz) => !tz || isValidIanaTimezone(tz), {
+      message: 'Invalid IANA timezone identifier (e.g. Asia/Kolkata, America/New_York)',
+    })
+    .optional(),
+  reason: z.string().max(300).optional(),
+});
+
+export type RescheduleAppointmentInput = z.infer<typeof rescheduleAppointmentSchema>;
+

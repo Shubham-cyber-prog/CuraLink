@@ -31,6 +31,9 @@ import {
   Edit3,
   X,
   Save,
+  QrCode,
+  Upload,
+  Trash2,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { api } from "@/lib/api";
@@ -45,6 +48,11 @@ export interface DoctorPayoutConfig {
   bankIfsc: string;
   bankAccountName: string;
   consultationFee: number;
+  hasCustomQr?: boolean;
+  customQrLabel?: string;
+  customQrImage?: string | null;
+  removeCustomQr?: boolean;
+  payoutConfigured?: boolean;
 }
 
 type PeriodType = "1d" | "7d" | "1m" | "1y";
@@ -112,8 +120,13 @@ export default function DoctorEarningsPage() {
     bankIfsc: "",
     bankAccountName: "",
     consultationFee: 0,
+    hasCustomQr: false,
+    customQrLabel: "",
+    customQrImage: null,
+    removeCustomQr: false,
   });
   const [isEditingPayout, setIsEditingPayout] = useState(false);
+  const [isProcessingQr, setIsProcessingQr] = useState(false);
   const [isSavingPayout, setIsSavingPayout] = useState(false);
   const [payoutSaveMsg, setPayoutSaveMsg] = useState<string | null>(null);
   const [payoutError, setPayoutError] = useState<string | null>(null);
@@ -159,7 +172,7 @@ export default function DoctorEarningsPage() {
     fetchEarnings(period);
   }, [period, fetchEarnings]);
 
-  // Load doctor's custom payout and hospital billing configuration from server
+  // Load doctor's custom payout, uploaded QR scanner & hospital billing configuration from server
   useEffect(() => {
     const fetchPayoutSettings = async () => {
       try {
@@ -168,6 +181,7 @@ export default function DoctorEarningsPage() {
           setPayoutConfig((prev) => ({
             ...prev,
             ...(res.data as any),
+            removeCustomQr: false,
           }));
         }
       } catch {
@@ -175,6 +189,13 @@ export default function DoctorEarningsPage() {
       }
     };
     fetchPayoutSettings();
+
+    if (typeof window !== "undefined") {
+      const setupParam = new URLSearchParams(window.location.search).get("setup");
+      if (setupParam === "qr" || setupParam === "1") {
+        setIsEditingPayout(true);
+      }
+    }
   }, []);
 
   // Real-time polling every 12 seconds so whenever someone sends money, the earnings fetch automatically!
@@ -267,21 +288,102 @@ export default function DoctorEarningsPage() {
     }
   };
 
+  const handleQrFileUpload = async (file: File) => {
+    setPayoutError(null);
+    const validTypes = ["image/png", "image/jpeg", "image/jpg", "image/webp"];
+    if (!validTypes.includes(file.type)) {
+      setPayoutError("Please upload a valid PNG, JPG, or WEBP image of your UPI QR Scanner.");
+      return;
+    }
+    if (file.size > 6 * 1024 * 1024) {
+      setPayoutError("Image file is too large (max 6 MB).");
+      return;
+    }
+
+    setIsProcessingQr(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Could not read image file."));
+        reader.onload = () => {
+          const img = new window.Image();
+          img.onerror = () => reject(new Error("Invalid image format."));
+          img.onload = () => {
+            const maxDim = 540;
+            let width = img.naturalWidth || img.width;
+            let height = img.naturalHeight || img.height;
+            if (width > maxDim || height > maxDim) {
+              const scale = maxDim / Math.max(width, height);
+              width = Math.max(1, Math.round(width * scale));
+              height = Math.max(1, Math.round(height * scale));
+            }
+            const canvas = document.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) {
+              reject(new Error("Browser canvas unavailable."));
+              return;
+            }
+            ctx.fillStyle = "#FFFFFF";
+            ctx.fillRect(0, 0, width, height);
+            ctx.drawImage(img, 0, 0, width, height);
+
+            let out = canvas.toDataURL("image/png");
+            if (out.length > 520_000) {
+              out = canvas.toDataURL("image/webp", 0.9);
+            }
+            if (out.length > 520_000) {
+              out = canvas.toDataURL("image/jpeg", 0.85);
+            }
+            resolve(out);
+          };
+          img.src = String(reader.result || "");
+        };
+        reader.readAsDataURL(file);
+      });
+
+      setPayoutConfig((prev) => ({
+        ...prev,
+        customQrImage: dataUrl,
+        hasCustomQr: true,
+        removeCustomQr: false,
+      }));
+    } catch (err: any) {
+      setPayoutError(err?.message || "Failed to process QR scanner image.");
+    } finally {
+      setIsProcessingQr(false);
+    }
+  };
+
   const handleSavePayoutSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSavingPayout(true);
     setPayoutError(null);
     setPayoutSaveMsg(null);
     try {
+      const hasUpi = Boolean(payoutConfig.payoutUpiId?.trim());
+      const hasQr = Boolean(payoutConfig.customQrImage && !payoutConfig.removeCustomQr);
+      if (payoutConfig.payoutMode === "DIRECT_UPI" && !hasUpi && !hasQr) {
+        throw new Error("Please upload your Payment QR Scanner image OR enter your UPI ID.");
+      }
+
       const res = await api.put("/doctor/me/payout-settings", payoutConfig);
       if (!res?.success) {
         throw new Error(res?.message || "Failed to update payout settings");
       }
-      setPayoutSaveMsg("Payment & Payout settings updated! Patient payments will route to this UPI VPA.");
+      if (res.data) {
+        setPayoutConfig((prev) => ({
+          ...prev,
+          ...(res.data as any),
+          removeCustomQr: false,
+        }));
+      }
+      setPayoutSaveMsg("Payment Scanner & Payout settings saved! Patients can now scan & pay you directly.");
       setTimeout(() => {
         setIsEditingPayout(false);
         setPayoutSaveMsg(null);
-      }, 2000);
+      }, 1800);
     } catch (err: any) {
       setPayoutError(err?.message || "Could not save payout settings. Please verify details.");
     } finally {
@@ -894,11 +996,38 @@ export default function DoctorEarningsPage() {
                     ₹{data.pendingPayout.toLocaleString("en-IN")}
                   </span>
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-1.5">
                   <p className="flex items-center gap-1 font-mono text-slate-700 dark:text-slate-300">
                     <Smartphone className="h-3 w-3 text-[#006D77]" />
-                    <span>UPI VPA: {payoutConfig.payoutUpiId || "Not configured"}</span>
+                    <span>UPI VPA: {payoutConfig.payoutUpiId || (payoutConfig.customQrImage ? "Scanner Mode Only" : "Not configured")}</span>
                   </p>
+                  {payoutConfig.customQrImage ? (
+                    <div className="flex items-center gap-2.5 pt-1 rounded-xl bg-white dark:bg-[#071320] p-2 border border-emerald-200/80 dark:border-emerald-800/40">
+                      <img
+                        src={payoutConfig.customQrImage}
+                        alt="Uploaded Clinic Payment Scanner"
+                        className="h-11 w-11 rounded-lg object-contain bg-white border border-slate-200 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          <QrCode className="h-3 w-3" />
+                          QR Scanner Active
+                        </span>
+                        <p className="text-[10px] text-slate-500 truncate">
+                          {payoutConfig.customQrLabel || "Official Clinic QR"}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingPayout(true)}
+                      className="w-full mt-1 py-1.5 px-2.5 rounded-xl border border-dashed border-[#006D77]/40 bg-teal-50/50 dark:bg-teal-950/30 text-[#006D77] dark:text-[#83C5BE] font-semibold text-[11px] flex items-center justify-center gap-1.5 hover:bg-teal-50 dark:hover:bg-teal-950/50 transition-colors cursor-pointer"
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      <span>Upload Payment QR Scanner</span>
+                    </button>
+                  )}
                   <p className="truncate">
                     Bank: {payoutConfig.bankName || "Not configured"}
                     {payoutConfig.bankAccountNumber ? ` (•••• ${payoutConfig.bankAccountNumber.slice(-4)})` : ""} &bull; Fee: ₹{payoutConfig.consultationFee || data.avgFee || 0}
@@ -1079,14 +1208,108 @@ export default function DoctorEarningsPage() {
                     </div>
                   </div>
 
+                  {/* Upload Clinic / Payment QR Scanner */}
+                  <div className="space-y-3 rounded-2xl bg-gradient-to-br from-teal-50/70 to-white dark:from-[#082933] dark:to-[#071320] p-4 border border-teal-200/80 dark:border-teal-800/50">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <QrCode className="h-4 w-4 text-[#006D77] dark:text-[#83C5BE]" />
+                        <span>Upload Payment QR Scanner (PhonePe / GPay / Paytm / BharatPe)</span>
+                      </span>
+                      <span className="text-[10px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold px-2 py-0.5 rounded-full">
+                        Patient Scans Directly
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                      {payoutConfig.customQrImage && !payoutConfig.removeCustomQr ? (
+                        <div className="relative p-2 bg-white rounded-2xl border border-slate-200 shadow-xs shrink-0">
+                          <img
+                            src={payoutConfig.customQrImage}
+                            alt="Uploaded Payment QR Scanner Preview"
+                            className="h-28 w-28 object-contain rounded-lg"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPayoutConfig((prev) => ({
+                                ...prev,
+                                customQrImage: null,
+                                hasCustomQr: false,
+                                removeCustomQr: true,
+                              }))
+                            }
+                            title="Remove QR Scanner"
+                            className="absolute -top-2 -right-2 h-6 w-6 rounded-full bg-rose-600 text-white flex items-center justify-center shadow-sm hover:bg-rose-700 cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <label className="h-28 w-28 rounded-2xl border-2 border-dashed border-[#006D77]/40 bg-white dark:bg-[#0B1F33] flex flex-col items-center justify-center gap-1.5 text-center p-2 cursor-pointer hover:border-[#006D77] transition-colors shrink-0">
+                          {isProcessingQr ? (
+                            <RefreshCw className="h-5 w-5 animate-spin text-[#006D77]" />
+                          ) : (
+                            <Upload className="h-5 w-5 text-[#006D77] dark:text-[#83C5BE]" />
+                          )}
+                          <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 leading-tight">
+                            {isProcessingQr ? "Optimizing..." : "Upload QR Photo"}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/jpg,image/webp"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) handleQrFileUpload(file);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                      )}
+
+                      <div className="flex-1 space-y-2 w-full">
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                          Upload your existing clinic or personal UPI QR scanner image. Patients booking with you can scan it directly and pay your consultation fee with 0% commission.
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#006D77] hover:bg-[#005860] text-white font-semibold text-[11px] cursor-pointer transition-colors">
+                            <Upload className="h-3 w-3" />
+                            <span>{payoutConfig.customQrImage ? "Replace QR Image" : "Select QR Image"}</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/jpg,image/webp"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) handleQrFileUpload(file);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                          <input
+                            type="text"
+                            value={payoutConfig.customQrLabel || ""}
+                            onChange={(e) => setPayoutConfig((prev) => ({ ...prev, customQrLabel: e.target.value }))}
+                            placeholder="Label (e.g. Clinic PhonePe QR)"
+                            maxLength={50}
+                            className="flex-1 min-w-[160px] h-8 rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#071320] px-2.5 text-[11px] text-slate-900 dark:text-white focus:border-[#006D77] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
                   {/* Doctor / Hospital UPI VPA */}
                   <div className="space-y-1.5 rounded-2xl bg-slate-50 dark:bg-white/[0.03] p-4 border border-slate-200/70 dark:border-white/[0.06]">
                     <label className="font-bold text-slate-800 dark:text-white flex items-center justify-between">
                       <span className="flex items-center gap-1.5">
                         <Smartphone className="h-3.5 w-3.5 text-[#006D77]" />
-                        <span>Doctor / Hospital UPI VPA (Direct Payment Address)</span>
+                        <span>
+                          Doctor / Hospital UPI ID{" "}
+                          {payoutConfig.customQrImage && !payoutConfig.removeCustomQr ? "(Optional if Scanner Uploaded)" : ""}
+                        </span>
                       </span>
-                      <span className="text-[10px] text-emerald-600 font-bold">100% Direct Receipt</span>
+                      <span className="text-[10px] text-emerald-600 font-bold">Enables 1-Click App Links</span>
                     </label>
                     <input
                       type="text"
@@ -1094,10 +1317,10 @@ export default function DoctorEarningsPage() {
                       onChange={(e) => setPayoutConfig((prev) => ({ ...prev, payoutUpiId: e.target.value.trim() }))}
                       placeholder="e.g. dr.sharma@okaxis or apollo.billing@hdfcbank"
                       className="w-full h-10 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#071320] px-3.5 font-mono text-sm text-slate-900 dark:text-white focus:border-[#006D77] focus:outline-none"
-                      required
+                      required={!payoutConfig.customQrImage || Boolean(payoutConfig.removeCustomQr)}
                     />
                     <p className="text-[10px] text-slate-400">
-                      When patients book you, UPIPay locks your consultation fee into this VPA.
+                      Adding your UPI ID also enables dynamic amount-locked QR codes &amp; 1-click PhonePe/GPay/Paytm buttons.
                     </p>
                   </div>
 

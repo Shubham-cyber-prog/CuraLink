@@ -30,6 +30,7 @@ import {
   Sparkles,
   ExternalLink,
   SlidersHorizontal,
+  QrCode,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { api } from "@/lib/api";
@@ -56,6 +57,9 @@ interface DoctorStats {
   averageRating?: number;
   totalReviews?: number;
   prescriptionsIssued?: number;
+  payoutConfigured?: boolean;
+  hasCustomQr?: boolean;
+  payoutUpiId?: string;
 }
 
 interface TrustCardData {
@@ -94,6 +98,7 @@ interface AppointmentItem {
   roomUrl: string;
   fee: number;
   paymentStatus: string;
+  symptoms?: string | null;
   hasPrescription: boolean;
   prescription?: any;
   trustCard?: TrustCardData;
@@ -428,10 +433,22 @@ export default function DoctorDashboardPage() {
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0B1F33] dark:text-white">
               {getGreeting()}, {displayDoctorName}
             </h1>
-            <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 px-2.5 py-0.5 text-[11px] font-bold text-[#006D77] dark:text-[#83C5BE]">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              NMC Verified Clinician
-            </span>
+            {stats.verificationStatus === "APPROVED" ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 px-2.5 py-0.5 text-[11px] font-bold text-[#006D77] dark:text-[#83C5BE]">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                NMC Verified Clinician
+              </span>
+            ) : stats.verificationStatus === "REJECTED" ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 px-2.5 py-0.5 text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                <AlertCircle className="h-3.5 w-3.5" />
+                Verification Action Needed
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 px-2.5 py-0.5 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                <Clock className="h-3.5 w-3.5" />
+                Pending Admin Verification
+              </span>
+            )}
           </div>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
             {stats.specialization} · {stats.city || "Telehealth Practice"} ·{" "}
@@ -536,6 +553,39 @@ export default function DoctorDashboardPage() {
         </motion.div>
       )}
 
+      {/* Onboarding Banner for Newly Verified / Unconfigured Doctors: Upload Payment QR Scanner or Link UPI */}
+      {!isLoading && !permissionError && stats.payoutConfigured === false && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="rounded-2xl border border-emerald-300/80 dark:border-emerald-800/70 bg-gradient-to-r from-emerald-50 via-teal-50/80 to-white dark:from-[#08292B] dark:via-[#092334] dark:to-[#0B1F33] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs"
+        >
+          <div className="flex items-start gap-3">
+            <div className="h-10 w-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+              <QrCode className="h-5 w-5" />
+            </div>
+            <div className="space-y-0.5">
+              <h3 className="text-sm font-bold text-[#0B1F33] dark:text-white">
+                {stats.verificationStatus === "APPROVED"
+                  ? "Link Your Payment QR Scanner or UPI ID"
+                  : "Prepare Direct Payment Collection Before Verification"}
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-300 max-w-2xl">
+                Upload your clinic PhonePe / GPay / Paytm QR scanner photo or link your UPI ID so patients booking appointments pay your ₹{stats.consultationFee || 500} fee directly with 0% commission.
+              </p>
+            </div>
+          </div>
+
+          <Link
+            href="/doctor-dashboard/earnings?setup=qr"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#006D77] hover:bg-[#005860] text-white px-4 py-2.5 text-xs font-bold shadow-xs transition-all shrink-0"
+          >
+            <QrCode className="h-4 w-4" />
+            <span>Upload QR Scanner / UPI</span>
+          </Link>
+        </motion.div>
+      )}
+
       {/* ── 2. NEXT UP: LIVE TELEHEALTH SPOTLIGHT BANNER ── */}
       {nextActiveVisit && (
         <motion.div
@@ -579,9 +629,9 @@ export default function DoctorDashboardPage() {
                       </span>
                     )}
                   </h2>
-                  {nextActiveVisit.latestVitals?.notes ? (
-                    <p className="text-xs text-white/75 mt-0.5">
-                      Chief Note: {nextActiveVisit.latestVitals.notes}
+                  {nextActiveVisit.symptoms || nextActiveVisit.latestVitals?.notes ? (
+                    <p className="text-xs text-white/80 mt-0.5">
+                      Reason / Note: {nextActiveVisit.symptoms || nextActiveVisit.latestVitals?.notes}
                     </p>
                   ) : (
                     <p className="text-xs text-white/70 mt-0.5">
@@ -987,6 +1037,11 @@ export default function DoctorDashboardPage() {
                                   </span>
                                 )}
                               </div>
+                              {appt.symptoms && (
+                                <p className="text-[11px] text-[#006D77] dark:text-[#83C5BE] bg-teal-50/70 dark:bg-teal-950/40 rounded-lg px-2 py-0.5 max-w-[230px] truncate" title={appt.symptoms}>
+                                  Reason: {appt.symptoms}
+                                </p>
+                              )}
                             </div>
                           </div>
                         </td>

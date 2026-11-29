@@ -1,5 +1,5 @@
 import prisma from '../lib/prisma';
-import { BadRequestError } from '../utils/errors';
+import { BadRequestError, ForbiddenError, NotFoundError } from '../utils/errors';
 import { invalidateDoctorsCache } from '../lib/cache/doctors.cache';
 import {
   zonedTimeToUtc,
@@ -7,6 +7,7 @@ import {
   DEFAULT_APP_TIMEZONE,
   isValidIanaTimezone,
 } from '../utils/timezone';
+import { doctorScheduleService } from './doctor-schedule.service';
 
 export interface CreateAppointmentInput {
   doctorId: string;
@@ -17,6 +18,14 @@ export interface CreateAppointmentInput {
   scheduledAt?: string; // ISO 8601 UTC timestamp
   timezone?: string;
   durationMinutes?: number;
+  note?: string;
+}
+
+export interface RescheduleAppointmentInput {
+  date: string;
+  time: string;
+  timezone?: string;
+  reason?: string;
 }
 
 export class AppointmentService {
@@ -106,7 +115,7 @@ export class AppointmentService {
         where: {
           userId,
           date: legacyDate,
-          status: { not: 'CANCELLED' },
+          status: { in: ['PENDING', 'CONFIRMED'] },
         },
       });
 
@@ -132,8 +141,31 @@ export class AppointmentService {
         },
       });
 
-      if (doctorConflict) {
-        throw new BadRequestError('This time slot is already booked with this doctor. Please select another slot.');
+      if (doctorConflict && doctorConflict.status !== 'COMPLETED') {
+        // If the conflict is the SAME patient's own in-progress PENDING booking for this doctor & slot, reuse it
+        if (doctorConflict.userId === userId && doctorConflict.status === 'PENDING') {
+          return doctorConflict;
+        }
+
+        // If it's a stale abandoned PENDING booking by someone else (> 15 mins), auto-cancel it
+        const PENDING_TIMEOUT_MS = 15 * 60 * 1000;
+        const isStalePending =
+          doctorConflict.status === 'PENDING' &&
+          doctorConflict.createdAt &&
+          Date.now() - new Date(doctorConflict.createdAt).getTime() > PENDING_TIMEOUT_MS;
+
+        if (isStalePending) {
+          try {
+            await tx.appointment.update({
+              where: { id: doctorConflict.id },
+              data: { status: 'CANCELLED' },
+            });
+          } catch {
+            // Safe fallback
+          }
+        } else {
+          throw new BadRequestError('This time slot is already booked with this doctor. Please select another slot.');
+        }
       }
 
       // 4. Check if the user already has an overlapping appointment at this time
@@ -152,10 +184,41 @@ export class AppointmentService {
             },
           ],
         },
+        include: {
+          doctor: {
+            include: {
+              user: { select: { name: true } },
+            },
+          },
+        },
       });
 
-      if (userConflict) {
-        throw new BadRequestError('You already have an appointment scheduled at this time.');
+      if (userConflict && userConflict.status !== 'COMPLETED') {
+        // If it's the patient's own PENDING booking with this doctor for this slot, return it seamlessly
+        if (userConflict.doctorId === resolvedDoctorId && userConflict.status === 'PENDING') {
+          return userConflict;
+        }
+
+        // If it's a stale abandoned PENDING booking (> 15 mins), auto-cancel it
+        const PENDING_TIMEOUT_MS = 15 * 60 * 1000;
+        const isStalePending =
+          userConflict.status === 'PENDING' &&
+          userConflict.createdAt &&
+          Date.now() - new Date(userConflict.createdAt).getTime() > PENDING_TIMEOUT_MS;
+
+        if (isStalePending) {
+          try {
+            await tx.appointment.update({
+              where: { id: userConflict.id },
+              data: { status: 'CANCELLED' },
+            });
+          } catch {
+            // Safe fallback
+          }
+        } else {
+          const docName = userConflict.doctor?.user?.name ? ` with Dr. ${userConflict.doctor.user.name}` : '';
+          throw new BadRequestError(`You already have an appointment scheduled at this time${docName}. Please select another slot.`);
+        }
       }
 
       // 5. Create appointment with UTC source of truth + backward-compatible string fields
@@ -180,6 +243,39 @@ export class AppointmentService {
 
     invalidateDoctorsCache();
 
+    // Persist patient pre-visit intake symptom note into appointment thread safely (if provided)
+    const trimmedNote = typeof input.note === 'string' ? input.note.trim() : '';
+    if (trimmedNote.length > 0) {
+      try {
+        const messageRepo = (prisma as any).message;
+        if (messageRepo && typeof messageRepo.create === 'function') {
+          const existingIntake =
+            typeof messageRepo.findFirst === 'function'
+              ? await messageRepo.findFirst({
+                  where: {
+                    appointmentId: appointment.id,
+                    content: { startsWith: '[Pre-Visit Symptom Note]:' },
+                  },
+                  select: { id: true },
+                })
+              : null;
+
+          if (!existingIntake) {
+            await messageRepo.create({
+              data: {
+                appointmentId: appointment.id,
+                senderId: userId,
+                receiverId: resolvedDoctorId,
+                content: `[Pre-Visit Symptom Note]: ${trimmedNote.slice(0, 600)}`,
+              },
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('[AppointmentService] Could not persist pre-visit symptom note:', err);
+      }
+    }
+
     // Asynchronously dispatch booking confirmation emails to patient and doctor
     try {
       const { emailService } = await import('./email/email.service');
@@ -191,6 +287,157 @@ export class AppointmentService {
     }
 
     return appointment;
+  }
+
+  /**
+   * Reschedule an active PENDING or CONFIRMED appointment to a new live open doctor slot
+   * without losing paid payment status or consultation room access.
+   */
+  async rescheduleAppointment(
+    appointmentId: string,
+    actorUserId: string,
+    actorRole: string,
+    input: RescheduleAppointmentInput
+  ) {
+    const existing = await prisma.appointment.findUnique({
+      where: { id: appointmentId },
+      include: {
+        doctor: {
+          select: { id: true, userId: true },
+        },
+      },
+    });
+
+    if (!existing) {
+      throw new NotFoundError('Appointment not found.');
+    }
+
+    const doctorProfile = await prisma.doctorProfile.findUnique({
+      where: { userId: actorUserId },
+      select: { id: true, userId: true },
+    });
+    const actorDoctorIds = [actorUserId];
+    if (doctorProfile) actorDoctorIds.push(doctorProfile.id);
+
+    const isPatientOwner = existing.userId === actorUserId;
+    const isDoctorOwner =
+      actorDoctorIds.includes(existing.doctorId) ||
+      Boolean(existing.doctor && (existing.doctor.userId === actorUserId || existing.doctor.id === doctorProfile?.id));
+    const isAdmin = String(actorRole).toUpperCase() === 'ADMIN';
+
+    if (!isPatientOwner && !isDoctorOwner && !isAdmin) {
+      throw new ForbiddenError('You are not authorized to reschedule this appointment.');
+    }
+
+    const currentStatus = (existing.status || 'PENDING').toUpperCase();
+    if (currentStatus === 'CANCELLED' || currentStatus === 'COMPLETED') {
+      throw new BadRequestError(`Cannot reschedule a ${currentStatus.toLowerCase()} appointment.`);
+    }
+
+    if (existing.date === input.date && existing.time.toLowerCase() === input.time.toLowerCase()) {
+      throw new BadRequestError('Please choose a different date or time slot to reschedule.');
+    }
+
+    const resolvedDoctorUserId = existing.doctor?.userId || existing.doctorId;
+    const appointmentTimezone =
+      input.timezone && isValidIanaTimezone(input.timezone)
+        ? input.timezone
+        : existing.timezone || DEFAULT_APP_TIMEZONE;
+    const duration = existing.durationMinutes || 30;
+
+    const startUtc = zonedTimeToUtc(input.date, input.time, appointmentTimezone);
+    if (!startUtc) {
+      throw new BadRequestError(`Invalid date (${input.date}) or time (${input.time}) for ${appointmentTimezone}.`);
+    }
+    if (startUtc.getTime() < Date.now() + 5 * 60 * 1000) {
+      throw new BadRequestError('Please pick a future consultation time at least 5 minutes from now.');
+    }
+    const endUtc = new Date(startUtc.getTime() + duration * 60 * 1000);
+
+    // Check against doctor's configured shifts, vacation mode & blocked dates
+    const availability = await doctorScheduleService.getAvailableSlotsForDate(
+      resolvedDoctorUserId,
+      input.date,
+      appointmentTimezone
+    );
+    if (availability.vacationMode) {
+      throw new BadRequestError('This doctor is currently in Vacation Mode and not accepting reschedules.');
+    }
+    if (availability.isBlockedOrClosed) {
+      throw new BadRequestError('No clinic hours are open on the selected date. Please pick another date.');
+    }
+    if (
+      availability.allSlots.length > 0 &&
+      !availability.availableSlots.some((s) => s.toLowerCase() === input.time.toLowerCase())
+    ) {
+      throw new BadRequestError('Selected time slot is no longer available with this doctor.');
+    }
+
+    const oldDate = existing.date;
+    const oldTime = existing.time;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      try {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('doctor_booking_' || ${resolvedDoctorUserId}::text))`;
+      } catch {
+        // Fallback when raw advisory locks unavailable
+      }
+
+      const doctorConflict = await tx.appointment.findFirst({
+        where: {
+          id: { not: appointmentId },
+          doctorId: resolvedDoctorUserId,
+          status: { in: ['PENDING', 'CONFIRMED'] },
+          OR: [
+            { scheduledAt: { lt: endUtc }, endTime: { gt: startUtc } },
+            { date: input.date, time: input.time },
+          ],
+        },
+      });
+      if (doctorConflict) {
+        throw new BadRequestError('This new time slot is already booked with this doctor. Please select another slot.');
+      }
+
+      const patientConflict = await tx.appointment.findFirst({
+        where: {
+          id: { not: appointmentId },
+          userId: existing.userId,
+          status: { in: ['PENDING', 'CONFIRMED'] },
+          OR: [
+            { scheduledAt: { lt: endUtc }, endTime: { gt: startUtc } },
+            { date: input.date, time: input.time },
+          ],
+        },
+      });
+      if (patientConflict) {
+        throw new BadRequestError('You already have another active appointment scheduled at this time.');
+      }
+
+      return tx.appointment.update({
+        where: { id: appointmentId },
+        data: {
+          date: input.date,
+          time: input.time,
+          scheduledAt: startUtc,
+          endTime: endUtc,
+          timezone: appointmentTimezone,
+        },
+      });
+    });
+
+    invalidateDoctorsCache();
+
+    // Send real email notification & optionally record reason note in chat
+    try {
+      const { emailService } = await import('./email/email.service');
+      emailService.sendAppointmentRescheduledEmail(appointmentId, oldDate, oldTime).catch((err) => {
+        console.error('[AppointmentService] Failed to dispatch reschedule email:', err?.message || err);
+      });
+    } catch (err) {
+      console.error('[AppointmentService] Error importing email service for reschedule:', err);
+    }
+
+    return updated;
   }
 
   async getMyAppointments(
@@ -244,17 +491,17 @@ export class AppointmentService {
       opdToken: apt.roomName?.startsWith('IN_PERSON:') ? apt.roomName.replace('IN_PERSON:', '') : undefined,
       doctor: apt.doctor
         ? {
-            id: apt.doctor.userId,
-            profileId: apt.doctor.id,
-            name: apt.doctor.user?.name || 'Dr. Medical Specialist',
-            specialty: apt.doctor.specialization,
-            specialization: apt.doctor.specialization,
-            experienceYears: apt.doctor.experienceYears,
-            consultationFee: apt.doctor.consultationFee,
-            medicalLicenseNumber: apt.doctor.medicalLicenseNumber,
-            city: apt.doctor.city,
-            photoUrl: apt.doctor.user?.avatarUrl || null,
-          }
+          id: apt.doctor.userId,
+          profileId: apt.doctor.id,
+          name: apt.doctor.user?.name || 'Dr. Medical Specialist',
+          specialty: apt.doctor.specialization,
+          specialization: apt.doctor.specialization,
+          experienceYears: apt.doctor.experienceYears,
+          consultationFee: apt.doctor.consultationFee,
+          medicalLicenseNumber: apt.doctor.medicalLicenseNumber,
+          city: apt.doctor.city,
+          photoUrl: apt.doctor.user?.avatarUrl || null,
+        }
         : null,
       patient: apt.user
         ? {

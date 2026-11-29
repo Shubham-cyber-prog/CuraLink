@@ -4,7 +4,7 @@ import { appointmentService } from '../services/appointment.service';
 import { videoService } from '../services/video.service';
 import { signalingService } from '../services/signaling.service';
 import { auditService, AuditAction } from '../services/audit.service';
-import { bookAppointmentSchema } from '../validators/appointment.validator';
+import { bookAppointmentSchema, rescheduleAppointmentSchema } from '../validators/appointment.validator';
 import { UnauthorizedError, NotFoundError, ForbiddenError, BadRequestError } from '../utils/errors';
 import { checkConsultationEligibility } from '../utils/appointment-time';
 import { parsePaginationParams, buildPaginatedResponse } from '../validators/pagination.validator';
@@ -270,6 +270,41 @@ export class AppointmentController {
       res.status(200).json({
         success: true,
         message: 'Appointment consultation marked as completed',
+        data: updated,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async reschedule(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new UnauthorizedError('Authentication required');
+      }
+
+      const id = String(req.params.id);
+      const validated = rescheduleAppointmentSchema.parse(req.body);
+      const updated = await appointmentService.rescheduleAppointment(
+        id,
+        req.user.id,
+        req.user.role,
+        validated
+      );
+
+      await auditService.logAction(
+        AuditAction.APPOINTMENT_UPDATE,
+        req.user.id,
+        'AppointmentReschedule',
+        id,
+        req.ip as string | undefined,
+        req.headers['user-agent'] as string | undefined,
+        { newDate: updated.date, newTime: updated.time }
+      );
+
+      res.status(200).json({
+        success: true,
+        message: `Appointment rescheduled to ${updated.date} at ${updated.time}`,
         data: updated,
       });
     } catch (error) {

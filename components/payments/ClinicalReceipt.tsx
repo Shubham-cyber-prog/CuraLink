@@ -344,7 +344,8 @@ export function ClinicalReceipt({
 
             {receipt.appointmentId && (
               <Link
-                href={`/appointments`}
+                href={`/consultation/${receipt.appointmentId}`}
+                onClick={onClose}
                 className="inline-flex items-center gap-1.5 h-10 px-5 rounded-full bg-[#006D77] hover:bg-[#005860] text-xs font-semibold text-white shadow-xs transition-all cursor-pointer"
               >
                 <span>Enter Video Room</span>

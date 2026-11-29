@@ -258,6 +258,17 @@ router.get('/dashboard-stats', async (req: Request, res: Response, next: NextFun
     const totalRevenue = paidPayments._sum.amount ?? completedConsultations * fee;
     const todayRevenue = todayPaidPayments._sum.amount ?? 0;
 
+    const hasPayoutMeta = doctorPayoutService.isPayoutConfigured(doctorProfile?.bio);
+    const qrCheck = await doctorPayoutService.getDoctorCustomQr(doctorIds);
+    const hasCustomQr = Boolean(qrCheck.qrImage);
+    const payoutSettings = doctorPayoutService.parsePayoutConfig(
+      doctorProfile?.bio,
+      fee,
+      doctorProfile?.city || 'New Delhi'
+    );
+    const hasConfiguredVpa =
+      doctorPayoutService.hasCustomPayoutConfig(doctorProfile?.bio) && Boolean(payoutSettings.payoutUpiId);
+
     res.status(200).json({
       success: true,
       data: {
@@ -267,17 +278,20 @@ router.get('/dashboard-stats', async (req: Request, res: Response, next: NextFun
         completedConsultations,
         consultationFee: fee,
         specialization: doctorProfile?.specialization || 'General Practice',
-        verificationStatus: doctorProfile?.verificationStatus || 'APPROVED',
+        verificationStatus: doctorProfile?.verificationStatus || 'PENDING',
         consultationModes: doctorProfile?.consultationModes || ['VIDEO'],
         city: doctorProfile?.city || null,
-        bio: doctorProfile?.bio || '',
+        bio: doctorPayoutService.getCleanBio(doctorProfile?.bio) || '',
         experienceYears: doctorProfile?.experienceYears || 0,
         medicalLicenseNumber: doctorProfile?.medicalLicenseNumber || '',
         totalRevenue,
         todayRevenue,
-        averageRating: reviewStats._avg.rating ? Number(reviewStats._avg.rating.toFixed(2)) : 4.9,
+        averageRating: reviewStats._avg.rating ? Number(reviewStats._avg.rating.toFixed(2)) : 0,
         totalReviews: reviewStats._count.id || 0,
         prescriptionsIssued: prescriptionCount,
+        payoutConfigured: hasPayoutMeta || hasCustomQr,
+        hasCustomQr,
+        payoutUpiId: hasConfiguredVpa ? payoutSettings.payoutUpiId : '',
       },
     });
   } catch (error) {
@@ -456,7 +470,9 @@ router.get('/earnings', async (req: Request, res: Response, next: NextFunction) 
       amount: Math.round(p.amount),
       date: new Date(p.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' }),
       time: new Date(p.createdAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }),
-      method: p.razorpayPaymentId?.toLowerCase().includes('upipay') || p.razorpayPaymentId?.toLowerCase().includes('upi')
+      method: p.razorpayPaymentId?.toLowerCase().includes('utr')
+        ? `UPI Scanner / Direct (${p.razorpayPaymentId.replace(/^UPIPAY_UTR_/, 'UTR: ')})`
+        : p.razorpayPaymentId?.toLowerCase().includes('upipay') || p.razorpayPaymentId?.toLowerCase().includes('upi')
         ? 'UPIPay · Direct UPI'
         : p.razorpayPaymentId?.toLowerCase().includes('card')
         ? 'Debit/Credit Card'
@@ -520,6 +536,7 @@ router.get('/appointments', async (req: Request, res: Response, next: NextFuncti
           select: {
             id: true,
             specialization: true,
+            consultationFee: true,
             city: true,
             user: {
               select: {
@@ -545,9 +562,10 @@ router.get('/appointments', async (req: Request, res: Response, next: NextFuncti
     }),
   ]);
 
-    // Query platform-wide completed appointment counts & latest vitals for all patient users in this list
+    // Query platform-wide completed appointment counts, latest vitals & pre-visit intake notes for appointments
     const patientIds = Array.from(new Set(appointments.map((a) => a.userId)));
-    const [completedCounts, latestVitalRows] = await Promise.all([
+    const appointmentIds = appointments.map((a) => a.id);
+    const [completedCounts, latestVitalRows, intakeMessages] = await Promise.all([
       prisma.appointment.groupBy({
         by: ['userId'],
         where: {
@@ -574,11 +592,30 @@ router.get('/appointments', async (req: Request, res: Response, next: NextFuncti
             },
           })
         : Promise.resolve([]),
+      appointmentIds.length > 0
+        ? prisma.message.findMany({
+            where: {
+              appointmentId: { in: appointmentIds },
+              content: { startsWith: '[Pre-Visit Symptom Note]:' },
+            },
+            orderBy: { createdAt: 'asc' },
+            select: {
+              appointmentId: true,
+              content: true,
+            },
+          })
+        : Promise.resolve([]),
     ]);
     const completedMap = new Map<string, number>();
     completedCounts.forEach((c) => completedMap.set(c.userId, c._count.id));
     const vitalsMap = new Map<string, any>();
     latestVitalRows.forEach((v) => vitalsMap.set(v.userId, v));
+    const intakeMap = new Map<string, string>();
+    intakeMessages.forEach((m) => {
+      if (!intakeMap.has(m.appointmentId)) {
+        intakeMap.set(m.appointmentId, m.content.replace('[Pre-Visit Symptom Note]:', '').trim());
+      }
+    });
 
     const mapped = appointments.map((appt) => {
       const u = appt.user;
@@ -614,6 +651,8 @@ router.get('/appointments', async (req: Request, res: Response, next: NextFuncti
           }
         : null;
 
+      const intakeNote = intakeMap.get(appt.id) || null;
+
       return {
         id: appt.id,
         patientId: appt.userId,
@@ -624,14 +663,17 @@ router.get('/appointments', async (req: Request, res: Response, next: NextFuncti
         patientGender: (appt.user as any)?.gender || null,
         date: appt.date,
         time: appt.time,
+        type: appt.roomName?.startsWith('IN_PERSON') ? 'In-Person OPD' : 'Video Consult',
         status: appt.status,
         roomName: appt.roomName || `curalink-room-${appt.id.slice(0, 8)}`,
         roomUrl: appt.roomUrl || `/consultation/${appt.id}`,
+        symptoms: intakeNote || latestVitals?.notes || null,
+        notes: intakeNote,
         prescription: appt.prescription,
         hasPrescription: Boolean(appt.prescription),
         review: appt.review,
         paymentStatus: appt.payment?.status || 'PENDING',
-        fee: appt.payment?.amount || 500,
+        fee: appt.payment?.amount || (appt.doctor as any)?.consultationFee || 500,
         createdAt: appt.createdAt,
         doctor: appt.doctor,
         user: appt.user,

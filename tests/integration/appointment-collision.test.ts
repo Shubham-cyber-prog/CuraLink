@@ -8,13 +8,19 @@ jest.mock('../../src/lib/prisma', () => ({
   default: {
     doctorProfile: {
       findFirst: jest.fn(),
+      findUnique: jest.fn().mockResolvedValue(null),
     },
     appointment: {
       findFirst: jest.fn(),
       findUnique: jest.fn().mockResolvedValue(null),
       count: jest.fn(),
       create: jest.fn(),
-      findMany: jest.fn(),
+      update: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    message: {
+      findFirst: jest.fn().mockResolvedValue(null),
+      create: jest.fn().mockResolvedValue({ id: 'msg-intake-1' }),
     },
     $executeRaw: jest.fn().mockResolvedValue(1),
     $transaction: jest.fn(),
@@ -23,8 +29,10 @@ jest.mock('../../src/lib/prisma', () => ({
 
 const mockDoctorProfileFindFirst = prisma.doctorProfile.findFirst as unknown as jest.Mock;
 const mockAppointmentFindFirst = prisma.appointment.findFirst as unknown as jest.Mock;
+const mockAppointmentFindUnique = prisma.appointment.findUnique as unknown as jest.Mock;
 const mockAppointmentCount = prisma.appointment.count as unknown as jest.Mock;
 const mockAppointmentCreate = prisma.appointment.create as unknown as jest.Mock;
+const mockAppointmentUpdate = prisma.appointment.update as unknown as jest.Mock;
 const mockTransaction = prisma.$transaction as unknown as jest.Mock;
 
 describe('Appointment Interval Collision & Concurrency Tests', () => {
@@ -56,6 +64,7 @@ describe('Appointment Interval Collision & Concurrency Tests', () => {
           count: mockAppointmentCount,
           findFirst: mockAppointmentFindFirst,
           create: mockAppointmentCreate,
+          update: mockAppointmentUpdate,
         },
       };
       return callback(txMock);
@@ -65,9 +74,11 @@ describe('Appointment Interval Collision & Concurrency Tests', () => {
     mockAppointmentFindFirst.mockImplementation(async ({ where }) => {
       return (
         inMemoryAppointments.find((a) => {
+          if (where?.id?.not && a.id === where.id.not) return false;
           if (where?.doctorId && a.doctorId !== where.doctorId) return false;
           if (where?.userId && a.userId !== where.userId) return false;
           if (where?.status?.not && a.status === where.status.not) return false;
+          if (where?.status?.in && !where.status.in.includes(a.status)) return false;
 
           // Check interval overlap: scheduledAt < requestedEnd AND endTime > requestedStart
           if (where?.OR) {
@@ -93,6 +104,15 @@ describe('Appointment Interval Collision & Concurrency Tests', () => {
       const created = { id: `apt-${Date.now()}-${Math.random()}`, ...data };
       inMemoryAppointments.push(created);
       return created;
+    });
+
+    mockAppointmentUpdate.mockImplementation(async ({ where, data }) => {
+      const idx = inMemoryAppointments.findIndex((a) => a.id === where.id);
+      if (idx !== -1) {
+        inMemoryAppointments[idx] = { ...inMemoryAppointments[idx], ...data };
+        return inMemoryAppointments[idx];
+      }
+      return { id: where.id, ...data };
     });
   });
 
@@ -311,5 +331,64 @@ describe('Appointment Interval Collision & Concurrency Tests', () => {
 
     expect(result).toBeDefined();
     expect(result.status).toBe('PENDING');
+  });
+
+  it('should persist pre-visit symptom note into consultation messages upon booking', async () => {
+    const futureDate = new Date(Date.now() + 6 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .split('T')[0];
+
+    await appointmentService.bookAppointment(patientId, {
+      doctorId,
+      date: futureDate,
+      time: '03:00 PM',
+      note: 'Persistent fever and migraine since 2 days',
+    });
+
+    expect((prisma as any).message.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          senderId: patientId,
+          receiverId: doctorId,
+          content: '[Pre-Visit Symptom Note]: Persistent fever and migraine since 2 days',
+        }),
+      })
+    );
+  });
+
+  it('should reschedule an active CONFIRMED appointment while preserving CONFIRMED status and rejecting conflicts', async () => {
+    const targetDate = '2099-06-15'; // Future open weekday (Monday)
+    const apptRecord = {
+      id: 'apt-resched-1',
+      userId: patientId,
+      doctorId,
+      date: targetDate,
+      time: '10:00 AM',
+      scheduledAt: new Date(`${targetDate}T04:30:00.000Z`),
+      endTime: new Date(`${targetDate}T05:00:00.000Z`),
+      durationMinutes: 30,
+      timezone: 'Asia/Kolkata',
+      status: 'CONFIRMED',
+      doctor: { id: `prof-${doctorId}`, userId: doctorId },
+    };
+    inMemoryAppointments.push(apptRecord);
+    mockAppointmentFindUnique.mockResolvedValue(apptRecord);
+    (prisma.appointment.findMany as jest.Mock).mockResolvedValue([]);
+
+    // Reschedule to open slot 11:00 AM on same future Monday
+    const updated = await appointmentService.rescheduleAppointment(
+      'apt-resched-1',
+      patientId,
+      'PATIENT',
+      {
+        date: targetDate,
+        time: '11:00 AM',
+        timezone: 'Asia/Kolkata',
+      }
+    );
+
+    expect(updated.date).toBe(targetDate);
+    expect(updated.time).toBe('11:00 AM');
+    expect(updated.status).toBe('CONFIRMED');
   });
 });

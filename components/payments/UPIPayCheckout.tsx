@@ -41,6 +41,10 @@ interface UPIQRData {
   hospitalName?: string;
   clinicAddress?: string;
   qrImage: string;
+  uploadedQrImage?: string | null;
+  uploadedQrLabel?: string | null;
+  hasUploadedQr?: boolean;
+  hasDirectUpiVpa?: boolean;
   upiUri: string;
   intentLinks: {
     generic: string;
@@ -72,6 +76,7 @@ export function UPIPayCheckout({
 }: UPIPayCheckoutProps) {
   const [activeTab, setActiveTab] = useState<"qr" | "intent" | "manual">("qr");
   const [qrData, setQrData] = useState<UPIQRData | null>(null);
+  const [qrDisplayMode, setQrDisplayMode] = useState<"uploaded" | "dynamic">("uploaded");
   const [isLoadingQR, setIsLoadingQR] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -113,6 +118,7 @@ export function UPIPayCheckout({
       }
 
       setQrData(res.data);
+      setQrDisplayMode(res.data.hasUploadedQr ? "uploaded" : "dynamic");
     } catch (err: any) {
       console.error("UPIPay QR Generation Error:", err);
       setError(err?.message || "Failed to load UPI QR code. Please try manual UPI verification.");
@@ -207,7 +213,11 @@ export function UPIPayCheckout({
           <div className="text-right shrink-0">
             <span className="text-[10px] text-slate-400 block">UPI Routing</span>
             <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-[#006D77] dark:text-[#83C5BE]">
-              {qrData.settlementType === 'DIRECT_DOCTOR_VPA' ? 'Direct Doctor VPA' : 'Hospital Direct'}
+              {qrData.settlementType === 'DIRECT_DOCTOR_SCANNER'
+                ? 'Clinic QR Scanner'
+                : qrData.settlementType === 'DIRECT_DOCTOR_VPA'
+                ? 'Direct Doctor VPA'
+                : 'Hospital Direct'}
             </span>
           </div>
         </div>
@@ -260,62 +270,116 @@ export function UPIPayCheckout({
         </button>
       </div>
 
-      {/* TAB 1: DYNAMIC LOCKED UPI QR CODE */}
+      {/* TAB 1: DYNAMIC LOCKED UPI QR CODE OR DOCTOR'S UPLOADED CLINIC SCANNER */}
       {activeTab === "qr" && (
         <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-[#F4F7F8]/60 dark:bg-white/[0.02] p-4 text-center space-y-3">
           {isLoadingQR ? (
             <div className="py-10 flex flex-col items-center justify-center space-y-2 text-slate-500">
               <Loader2 className="h-8 w-8 animate-spin text-[#006D77]" />
-              <p className="text-xs font-medium">Generating NPCI-compliant UPI QR...</p>
+              <p className="text-xs font-medium">Loading Doctor Payment Scanner...</p>
             </div>
           ) : qrData ? (
-            <div className="space-y-3">
-              <div className="inline-block relative p-2.5 bg-white dark:bg-white rounded-2xl shadow-sm border border-slate-200/60">
-                <img
-                  src={qrData.qrImage}
-                  alt="UPIPay Dynamic Locked QR"
-                  className="w-48 h-48 mx-auto object-contain rounded-lg"
-                />
-                <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 bg-[#006D77] text-white text-[10px] font-bold px-3 py-0.5 rounded-full shadow-xs whitespace-nowrap">
-                  Amount Locked: ₹{qrData.amount} INR
-                </div>
-              </div>
+            (() => {
+              const showingUploadedScanner = Boolean(
+                qrData.hasUploadedQr &&
+                  qrData.uploadedQrImage &&
+                  (qrDisplayMode === "uploaded" || !qrData.hasDirectUpiVpa)
+              );
+              const activeQrSrc = showingUploadedScanner
+                ? qrData.uploadedQrImage!
+                : qrData.qrImage;
 
-              <div className="pt-1 text-xs text-slate-600 dark:text-slate-300">
-                <p className="font-semibold text-[#0B1F33] dark:text-white">
-                  Scan with GPay, PhonePe, Paytm, or BHIM
-                </p>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Amount is locked as per NPCI mode 04. No overcharging or manual typing required.
-                </p>
-              </div>
+              return (
+                <div className="space-y-3">
+                  {/* Switch pill if doctor configured BOTH custom scanner & UPI VPA */}
+                  {qrData.hasUploadedQr && qrData.hasDirectUpiVpa && (
+                    <div className="inline-flex rounded-full bg-white dark:bg-[#0B1F33] border border-slate-200 dark:border-white/[0.1] p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setQrDisplayMode("uploaded")}
+                        className={`px-3 py-1 rounded-full font-semibold transition-all cursor-pointer ${
+                          showingUploadedScanner
+                            ? "bg-[#006D77] text-white shadow-2xs"
+                            : "text-slate-600 dark:text-slate-300"
+                        }`}
+                      >
+                        Doctor&apos;s Clinic Scanner
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQrDisplayMode("dynamic")}
+                        className={`px-3 py-1 rounded-full font-semibold transition-all cursor-pointer ${
+                          !showingUploadedScanner
+                            ? "bg-[#006D77] text-white shadow-2xs"
+                            : "text-slate-600 dark:text-slate-300"
+                        }`}
+                      >
+                        Amount-Locked QR
+                      </button>
+                    </div>
+                  )}
 
-              {/* Merchant VPA details */}
-              <div className="flex items-center justify-between rounded-xl bg-white dark:bg-[#0B1F33] border border-slate-200/70 dark:border-white/[0.08] px-3.5 py-2 text-xs">
-                <div className="text-left">
-                  <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Merchant VPA</span>
-                  <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{qrData.vpa}</span>
+                  {showingUploadedScanner && (
+                    <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      <span>{qrData.uploadedQrLabel || "Doctor's Official Clinic QR Scanner"}</span>
+                    </div>
+                  )}
+
+                  <div className="inline-block relative p-2.5 bg-white dark:bg-white rounded-2xl shadow-sm border border-slate-200/60">
+                    <img
+                      src={activeQrSrc}
+                      alt={showingUploadedScanner ? "Doctor Uploaded Clinic Payment QR" : "UPIPay Dynamic Locked QR"}
+                      className="w-52 h-52 mx-auto object-contain rounded-lg"
+                    />
+                    <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 bg-[#006D77] text-white text-[10px] font-bold px-3 py-0.5 rounded-full shadow-xs whitespace-nowrap">
+                      {showingUploadedScanner
+                        ? `Pay Exact Fee: ₹${qrData.amount} INR`
+                        : `Amount Locked: ₹${qrData.amount} INR`}
+                    </div>
+                  </div>
+
+                  <div className="pt-1 text-xs text-slate-600 dark:text-slate-300">
+                    <p className="font-semibold text-[#0B1F33] dark:text-white">
+                      Scan with GPay, PhonePe, Paytm, or BHIM
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {showingUploadedScanner
+                        ? `Scan ${qrData.doctorName || doctorName}'s official scanner, pay ₹${qrData.amount}, then enter your 12-digit UTR below.`
+                        : "Amount is locked as per NPCI mode 04. No overcharging or manual typing required."}
+                    </p>
+                  </div>
+
+                  {/* Merchant VPA details (show Copy VPA only when valid UPI VPA exists) */}
+                  {qrData.hasDirectUpiVpa && qrData.vpa && qrData.vpa !== "Direct Clinic QR Scanner" && (
+                    <div className="flex items-center justify-between rounded-xl bg-white dark:bg-[#0B1F33] border border-slate-200/70 dark:border-white/[0.08] px-3.5 py-2 text-xs">
+                      <div className="text-left">
+                        <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Merchant VPA</span>
+                        <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{qrData.vpa}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyVPA(qrData.vpa)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:text-[#006D77] cursor-pointer"
+                      >
+                        {copiedVPA ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                        <span>{copiedVPA ? "Copied" : "Copy"}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleCopyVPA(qrData.vpa)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:text-[#006D77] cursor-pointer"
-                >
-                  {copiedVPA ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                  <span>{copiedVPA ? "Copied" : "Copy"}</span>
-                </button>
-              </div>
-            </div>
+              );
+            })()
           ) : (
             <div className="py-6 space-y-2">
-              <p className="text-xs text-slate-500">Click below to generate an instant UPI QR code.</p>
+              <p className="text-xs text-slate-500">Click below to load the doctor&apos;s payment QR scanner.</p>
               <button
                 type="button"
                 onClick={() => fetchUPIQRCode()}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#006D77] text-white text-xs font-semibold cursor-pointer"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                <span>Generate UPI QR Code</span>
+                <span>Load Payment QR Scanner</span>
               </button>
             </div>
           )}
@@ -344,6 +408,20 @@ export function UPIPayCheckout({
                   <span>Load App Payment Links</span>
                 </button>
               )}
+            </div>
+          ) : !qrData.hasDirectUpiVpa && qrData.hasUploadedQr ? (
+            <div className="py-4 text-center space-y-2.5">
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                This doctor accepts payments directly via their uploaded Clinic QR Scanner image.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab("qr")}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#006D77] text-white text-xs font-semibold cursor-pointer"
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                <span>Open Doctor&apos;s QR Scanner</span>
+              </button>
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-2.5">

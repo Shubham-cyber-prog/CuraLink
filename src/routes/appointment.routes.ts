@@ -17,6 +17,9 @@ router.get('/my-appointments', authorize(Role.PATIENT, Role.DOCTOR), (req, res, 
 router.get('/me', authorize(Role.PATIENT, Role.DOCTOR), (req, res, next) => appointmentController.getMyAppointments(req, res, next));
 router.post('/:id/create-room', (req, res, next) => appointmentController.createRoom(req, res, next));
 router.get('/:id/join', (req, res, next) => appointmentController.join(req, res, next));
+router.patch('/:id/reschedule', authorize(Role.DOCTOR, Role.PATIENT, Role.ADMIN), (req, res, next) =>
+  appointmentController.reschedule(req, res, next)
+);
 router.patch('/:id/complete', authorize(Role.DOCTOR, Role.PATIENT, Role.ADMIN), (req, res, next) => appointmentController.complete(req, res, next));
 router.post('/:id/complete', authorize(Role.DOCTOR, Role.PATIENT, Role.ADMIN), (req, res, next) => appointmentController.complete(req, res, next));
 router.patch('/:id/status', authorize(Role.DOCTOR, Role.PATIENT, Role.ADMIN), validateRequest({ body: updateAppointmentStatusSchema }), async (req, res, next) => {

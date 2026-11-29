@@ -12,6 +12,8 @@ import {
   FileText,
   MessageSquare,
   CreditCard,
+  Star,
+  CalendarClock,
 } from "lucide-react";
 import {
   formatDateIST,
@@ -31,6 +33,11 @@ export interface AppointmentData {
   prescription?: {
     id: string;
     diagnosis?: string;
+  } | null;
+  review?: {
+    id: string;
+    rating: number;
+    comment?: string;
   } | null;
   payment?: {
     status?: string;
@@ -57,6 +64,8 @@ export interface AppointmentCardProps {
   };
   onCancel?: (appointment: AppointmentData) => void;
   onPayNow?: (appointment: AppointmentData) => void;
+  onReschedule?: (appointment: AppointmentData) => void;
+  onReview?: (appointment: AppointmentData) => void;
   showActions?: boolean;
 }
 
@@ -65,6 +74,8 @@ export function AppointmentCard({
   doctorFallback,
   onCancel,
   onPayNow,
+  onReschedule,
+  onReview,
   showActions = true,
 }: AppointmentCardProps) {
   const doc = appointment.doctor || doctorFallback;
@@ -179,12 +190,23 @@ export function AppointmentCard({
                 <span>Join Video Call</span>
               </Link>
               <Link
-                href="/messages"
+                href={`/messages?appointmentId=${appointment.id}`}
                 className="inline-flex items-center justify-center h-10 w-10 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/[0.06] transition-colors"
                 title="Message doctor"
               >
                 <MessageSquare className="h-4 w-4" />
               </Link>
+              {onReschedule && (
+                <button
+                  type="button"
+                  onClick={() => onReschedule(appointment)}
+                  className="inline-flex items-center justify-center gap-1 h-10 px-3.5 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-transparent text-xs font-medium text-[#006D77] dark:text-[#83C5BE] hover:bg-teal-50/70 dark:hover:bg-teal-950/30 transition-colors cursor-pointer"
+                  title="Reschedule without losing payment"
+                >
+                  <CalendarClock className="h-3.5 w-3.5" />
+                  <span>Reschedule</span>
+                </button>
+              )}
               {onCancel && (
                 <button
                   type="button"
@@ -219,6 +241,16 @@ export function AppointmentCard({
                   <span>Waiting for Confirmation</span>
                 </button>
               )}
+              {onReschedule && (
+                <button
+                  type="button"
+                  onClick={() => onReschedule(appointment)}
+                  className="inline-flex items-center justify-center gap-1 h-10 px-3.5 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-transparent text-xs font-medium text-[#006D77] dark:text-[#83C5BE] hover:bg-teal-50/70 dark:hover:bg-teal-950/30 transition-colors cursor-pointer"
+                >
+                  <CalendarClock className="h-3.5 w-3.5" />
+                  <span>Reschedule</span>
+                </button>
+              )}
               {onCancel && (
                 <button
                   type="button"
@@ -236,14 +268,32 @@ export function AppointmentCard({
             <>
               <Link
                 href="/records"
-                className="flex-1 inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full bg-[#006D77] hover:bg-[#005860] text-xs font-medium text-white shadow-xs transition-colors"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full bg-[#006D77] hover:bg-[#005860] text-xs font-medium text-white shadow-xs transition-colors whitespace-nowrap"
               >
                 <FileText className="h-3.5 w-3.5" />
                 <span>View e-Rx</span>
               </Link>
+              {appointment.review ? (
+                <span
+                  className="inline-flex items-center justify-center gap-1 h-10 px-3.5 rounded-full bg-amber-50 dark:bg-amber-950/50 border border-amber-200/80 dark:border-amber-800 text-xs font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap"
+                  title={appointment.review.comment || "Review submitted"}
+                >
+                  <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                  <span>{appointment.review.rating}.0 Rated</span>
+                </span>
+              ) : onReview ? (
+                <button
+                  type="button"
+                  onClick={() => onReview(appointment)}
+                  className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full border border-amber-300 dark:border-amber-700/70 bg-amber-50/70 dark:bg-amber-950/40 text-xs font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Star className="h-3.5 w-3.5 text-amber-500" />
+                  <span>Rate Visit</span>
+                </button>
+              ) : null}
               <Link
                 href={`/doctors/${appointment.doctorId}/book`}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-transparent text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.06] transition-colors"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-transparent text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.06] transition-colors whitespace-nowrap"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>Book Follow-up</span>

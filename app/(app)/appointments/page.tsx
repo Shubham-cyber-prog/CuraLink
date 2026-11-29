@@ -10,6 +10,8 @@ import {
   CheckCircle2,
   Plus,
   FileText,
+  Clock,
+  Star,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -18,7 +20,7 @@ import { AppointmentCard, AppointmentData } from "@/components/appointments/Appo
 import { PaymentCheckoutModal } from "@/components/payments/PaymentCheckoutModal";
 import { Doctor } from "@/types/doctor";
 import { api } from "@/lib/api";
-import { formatDateIST, formatDoctorName } from "@/lib/clinical-formatters";
+import { formatDateIST, formatDoctorName, getTodayIST } from "@/lib/clinical-formatters";
 
 type TabType = "upcoming" | "pending" | "completed" | "cancelled";
 
@@ -35,6 +37,23 @@ export default function AppointmentsPage() {
   const [appointmentToPay, setAppointmentToPay] = useState<AppointmentData | null>(null);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [isCancelling, setIsCancelling] = useState(false);
+
+  // Reschedule modal state
+  const [appointmentToReschedule, setAppointmentToReschedule] = useState<AppointmentData | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState<string>("");
+  const [rescheduleTime, setRescheduleTime] = useState<string>("");
+  const [rescheduleSlots, setRescheduleSlots] = useState<string[]>([]);
+  const [rescheduleClosedReason, setRescheduleClosedReason] = useState<string | null>(null);
+  const [isLoadingRescheduleSlots, setIsLoadingRescheduleSlots] = useState(false);
+  const [isRescheduling, setIsRescheduling] = useState(false);
+  const [rescheduleError, setRescheduleError] = useState<string | null>(null);
+
+  // Review & rating modal state
+  const [appointmentToReview, setAppointmentToReview] = useState<AppointmentData | null>(null);
+  const [reviewRating, setReviewRating] = useState<number>(5);
+  const [reviewComment, setReviewComment] = useState<string>("");
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
 
   useEffect(() => {
     const fetchAppointmentsAndDoctors = async () => {
@@ -72,6 +91,132 @@ export default function AppointmentsPage() {
 
     fetchAppointmentsAndDoctors();
   }, [router]);
+
+  // Fetch live open slots whenever rescheduling modal date changes
+  useEffect(() => {
+    if (!appointmentToReschedule || !rescheduleDate) return;
+    let active = true;
+    const loadSlots = async () => {
+      setIsLoadingRescheduleSlots(true);
+      setRescheduleClosedReason(null);
+      try {
+        const res = await api.get(
+          `/doctors/${appointmentToReschedule.doctorId}/availability?date=${encodeURIComponent(rescheduleDate)}&timezone=Asia/Kolkata`
+        );
+        if (!active) return;
+        const d = res?.data;
+        if (d?.vacationMode) {
+          setRescheduleSlots([]);
+          setRescheduleClosedReason("Doctor is in Vacation Mode on this date.");
+          setRescheduleTime("");
+        } else if (d?.isBlockedOrClosed) {
+          setRescheduleSlots([]);
+          setRescheduleClosedReason("No clinic hours scheduled on this date. Pick another date.");
+          setRescheduleTime("");
+        } else {
+          const open: string[] = Array.isArray(d?.slots) ? d.slots : [];
+          setRescheduleSlots(open);
+          setRescheduleTime(open[0] || "");
+          if (open.length === 0) {
+            setRescheduleClosedReason("All slots on this date are filled.");
+          }
+        }
+      } catch {
+        if (active) {
+          setRescheduleSlots([]);
+          setRescheduleClosedReason("Could not fetch live doctor slots for this date.");
+        }
+      } finally {
+        if (active) setIsLoadingRescheduleSlots(false);
+      }
+    };
+    loadSlots();
+    return () => {
+      active = false;
+    };
+  }, [appointmentToReschedule, rescheduleDate]);
+
+  const handleOpenReschedule = (apt: AppointmentData) => {
+    setRescheduleError(null);
+    setRescheduleTime("");
+    setRescheduleDate(apt.date >= getTodayIST() ? apt.date : getTodayIST());
+    setAppointmentToReschedule(apt);
+  };
+
+  const handleConfirmReschedule = async () => {
+    if (!appointmentToReschedule || !rescheduleDate || !rescheduleTime) return;
+    setIsRescheduling(true);
+    setRescheduleError(null);
+    try {
+      const res = await api.patch(`/appointments/${appointmentToReschedule.id}/reschedule`, {
+        date: rescheduleDate,
+        time: rescheduleTime,
+        timezone: "Asia/Kolkata",
+      });
+      if (!res?.success) {
+        throw new Error(res?.message || "Unable to reschedule appointment.");
+      }
+      setAppointments((prev) =>
+        prev.map((a) =>
+          a.id === appointmentToReschedule.id
+            ? { ...a, date: rescheduleDate, time: rescheduleTime }
+            : a
+        )
+      );
+      setStatusMessage(
+        `Appointment moved to ${formatDateIST(rescheduleDate)} at ${rescheduleTime} IST. Your doctor has been notified.`
+      );
+      setTimeout(() => setStatusMessage(null), 5000);
+      setAppointmentToReschedule(null);
+    } catch (err: any) {
+      setRescheduleError(err?.message || "Failed to reschedule. Please choose another slot.");
+    } finally {
+      setIsRescheduling(false);
+    }
+  };
+
+  const handleConfirmReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!appointmentToReview) return;
+    setIsSubmittingReview(true);
+    setReviewError(null);
+    try {
+      const resolvedDoctorId =
+        appointmentToReview.doctor?.id || appointmentToReview.doctorId;
+      const res = await api.post("/reviews", {
+        doctorId: resolvedDoctorId,
+        appointmentId: appointmentToReview.id,
+        rating: reviewRating,
+        comment: reviewComment.trim() || "Helpful consultation and clear guidance.",
+      });
+      if (!res?.success) {
+        throw new Error(res?.message || "Could not submit review.");
+      }
+      setAppointments((prev) =>
+        prev.map((a) =>
+          a.id === appointmentToReview.id
+            ? {
+                ...a,
+                review: {
+                  id: res.data?.id || `rev-${a.id}`,
+                  rating: reviewRating,
+                  comment: reviewComment.trim(),
+                },
+              }
+            : a
+        )
+      );
+      setStatusMessage("Thank you! Your verified consultation review has been published.");
+      setTimeout(() => setStatusMessage(null), 5000);
+      setAppointmentToReview(null);
+      setReviewComment("");
+      setReviewRating(5);
+    } catch (err: any) {
+      setReviewError(err?.message || "Failed to submit review. Please try again.");
+    } finally {
+      setIsSubmittingReview(false);
+    }
+  };
 
   const handleConfirmCancel = async () => {
     if (!appointmentToCancel) return;
@@ -264,6 +409,13 @@ export default function AppointmentsPage() {
               doctorFallback={doctorMap[apt.doctorId]}
               onCancel={(toCancel) => setAppointmentToCancel(toCancel)}
               onPayNow={(toPay) => setAppointmentToPay(toPay)}
+              onReschedule={(toResched) => handleOpenReschedule(toResched)}
+              onReview={(toReview) => {
+                setReviewError(null);
+                setReviewRating(5);
+                setReviewComment("");
+                setAppointmentToReview(toReview);
+              }}
             />
           ))}
         </div>
@@ -367,6 +519,200 @@ export default function AppointmentsPage() {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* Real Reschedule Modal (preserves payment status) */}
+      <Modal
+        isOpen={Boolean(appointmentToReschedule)}
+        onClose={() => {
+          setAppointmentToReschedule(null);
+          setRescheduleError(null);
+        }}
+        title="Reschedule Consultation"
+        description={
+          appointmentToReschedule
+            ? `Moving slot with ${formatDoctorName(
+                appointmentToReschedule.doctor?.name || doctorMap[appointmentToReschedule.doctorId]?.name
+              )} — existing payment stays preserved.`
+            : undefined
+        }
+      >
+        <div className="space-y-4 pt-2">
+          {rescheduleError && (
+            <div className="flex items-center gap-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 p-3 text-xs text-rose-700 dark:text-rose-300">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>{rescheduleError}</span>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Pick New Date
+            </label>
+            <input
+              type="date"
+              min={getTodayIST()}
+              value={rescheduleDate}
+              onChange={(e) => setRescheduleDate(e.target.value)}
+              className="w-full h-10 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-[#F4F7F8] dark:bg-[#071320] px-3.5 text-sm text-slate-900 dark:text-white focus:border-[#006D77] focus:outline-none"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Available Live Time Slots (IST)
+            </label>
+            {isLoadingRescheduleSlots ? (
+              <div className="py-6 flex items-center justify-center gap-2 text-xs text-slate-500">
+                <Loader2 className="h-4 w-4 animate-spin text-[#006D77]" />
+                <span>Checking doctor&apos;s live availability...</span>
+              </div>
+            ) : rescheduleSlots.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 dark:border-white/[0.1] p-4 text-xs text-slate-500 text-center">
+                {rescheduleClosedReason || "No open slots available for this date. Please try another date."}
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
+                {rescheduleSlots.map((slot) => {
+                  const selected = rescheduleTime === slot;
+                  return (
+                    <button
+                      key={slot}
+                      type="button"
+                      onClick={() => setRescheduleTime(slot)}
+                      className={`rounded-full py-2 px-2.5 text-xs font-medium border transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                        selected
+                          ? "border-[#006D77] bg-[#006D77] text-white shadow-xs"
+                          : "border-slate-200 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] text-slate-700 dark:text-slate-200 hover:border-[#006D77]"
+                      }`}
+                    >
+                      <Clock className="h-3 w-3 opacity-75" />
+                      <span>{slot}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-2">
+            <Button
+              variant="outline"
+              disabled={isRescheduling}
+              onClick={() => setAppointmentToReschedule(null)}
+              className="rounded-full"
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={isRescheduling || !rescheduleTime || rescheduleSlots.length === 0}
+              onClick={handleConfirmReschedule}
+              className="rounded-full bg-[#006D77] hover:bg-[#005860] text-white"
+            >
+              {isRescheduling ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+                  Rescheduling...
+                </>
+              ) : (
+                "Confirm New Slot"
+              )}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Post-Visit Doctor Rating & Review Modal */}
+      <Modal
+        isOpen={Boolean(appointmentToReview)}
+        onClose={() => {
+          setAppointmentToReview(null);
+          setReviewError(null);
+        }}
+        title="Rate Your Consultation"
+        description={
+          appointmentToReview
+            ? `Share verified feedback for ${formatDoctorName(
+                appointmentToReview.doctor?.name || doctorMap[appointmentToReview.doctorId]?.name
+              )}`
+            : undefined
+        }
+      >
+        <form onSubmit={handleConfirmReview} className="space-y-4 pt-2">
+          {reviewError && (
+            <div className="flex items-center gap-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 p-3 text-xs text-rose-700 dark:text-rose-300">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>{reviewError}</span>
+            </div>
+          )}
+
+          <div className="space-y-2 text-center py-2">
+            <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              How was your clinical experience?
+            </p>
+            <div className="flex items-center justify-center gap-2">
+              {[1, 2, 3, 4, 5].map((star) => (
+                <button
+                  key={star}
+                  type="button"
+                  onClick={() => setReviewRating(star)}
+                  className="p-1.5 rounded-full hover:scale-110 transition-transform cursor-pointer"
+                  aria-label={`Rate ${star} stars`}
+                >
+                  <Star
+                    className={`h-7 w-7 transition-colors ${
+                      star <= reviewRating
+                        ? "fill-amber-400 text-amber-400"
+                        : "text-slate-300 dark:text-slate-600"
+                    }`}
+                  />
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Written Review
+            </label>
+            <textarea
+              rows={3}
+              required
+              minLength={5}
+              maxLength={600}
+              value={reviewComment}
+              onChange={(e) => setReviewComment(e.target.value)}
+              placeholder="Was the doctor punctual, clear, and helpful with your treatment plan?"
+              className="w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-[#F4F7F8] dark:bg-[#071320] p-3 text-sm text-slate-900 dark:text-white focus:border-[#006D77] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isSubmittingReview}
+              onClick={() => setAppointmentToReview(null)}
+              className="rounded-full"
+            >
+              Close
+            </Button>
+            <Button
+              type="submit"
+              disabled={isSubmittingReview}
+              className="rounded-full bg-[#006D77] hover:bg-[#005860] text-white"
+            >
+              {isSubmittingReview ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+                  Submitting...
+                </>
+              ) : (
+                "Publish Review"
+              )}
+            </Button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

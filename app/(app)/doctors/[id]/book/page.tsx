@@ -889,24 +889,26 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                   Pay Later (Request Slot)
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => handleBookAndPay(true)}
-                  disabled={isSubmitting}
-                  className="inline-flex items-center gap-2 h-10 px-6 rounded-full bg-[#006D77] hover:bg-[#005860] text-sm font-semibold text-white shadow-[0_6px_18px_-4px_rgba(0,109,119,0.45)] cursor-pointer disabled:opacity-60"
-                >
-                  {isSubmitting ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Processing...</span>
-                    </>
-                  ) : (
-                    <>
-                      <ShieldCheck className="h-4 w-4" />
-                      <span>Pay ₹{fee} &amp; Confirm</span>
-                    </>
-                  )}
-                </button>
+                {paymentMethod !== "UPI" && (
+                  <button
+                    type="button"
+                    onClick={() => handleBookAndPay(true)}
+                    disabled={isSubmitting}
+                    className="inline-flex items-center gap-2 h-10 px-6 rounded-full bg-[#006D77] hover:bg-[#005860] text-sm font-semibold text-white shadow-[0_6px_18px_-4px_rgba(0,109,119,0.45)] cursor-pointer disabled:opacity-60"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Processing...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck className="h-4 w-4" />
+                        <span>Pay ₹{fee} &amp; Confirm</span>
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
             </div>
           </motion.div>

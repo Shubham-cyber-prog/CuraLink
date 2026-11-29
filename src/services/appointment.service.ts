@@ -227,7 +227,6 @@ export class AppointmentService {
           prescription: true,
           review: true,
         },
-
         orderBy: [
           { scheduledAt: 'asc' },
           { date: 'asc' },
@@ -237,7 +236,6 @@ export class AppointmentService {
         take: limit + 1,
       }),
     ]);
-
     const mapped = appointments.map((apt) => ({
       ...apt,
       type: apt.roomName?.startsWith('IN_PERSON') ? 'IN_PERSON' : 'VIDEO',

@@ -132,7 +132,7 @@ export default function MessagesPage() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  // 1. Load authenticated user & appointment-linked contacts
+  // 1. Load authenticated user & appointment-linked contacts via shared api client
   useEffect(() => {
     let mounted = true;
     async function loadContacts() {
@@ -174,40 +174,42 @@ export default function MessagesPage() {
           const docMap: Record<string, any> = {};
           if (docRes?.success && Array.isArray(docRes.data)) {
             for (const d of docRes.data) {
-              const dId = d.id || d.userId;
-              if (dId) docMap[dId] = d;
+              docMap[d.id] = d;
+              if (d.userId) docMap[d.userId] = d;
             }
           }
 
           if (apptRes?.success && Array.isArray(apptRes.data) && mounted) {
-            const list: ChatContact[] = apptRes.data.map((a: any) => {
-              const doc = docMap[a.doctorId] || {};
-              const rawName = a.doctorName || doc.name || doc.user?.name || "Specialist";
-              const formattedName = formatDoctorName(rawName);
-              const avatar = doc.avatarUrl || doc.user?.avatarUrl || getDoctorAvatar(doc.id || a.doctorId);
-
-              return {
-                id: a.doctorId,
-                name: formattedName,
-                subtitle: a.doctorSpecialty || doc.specialization || "General Medicine",
-                avatarUrl: avatar,
-                appointmentId: a.id,
-                date: a.date,
-                time: a.time,
-                status: (a.status || "PENDING").toUpperCase(),
-              };
+            const map = new Map<string, ChatContact>();
+            const sorted = [...apptRes.data].sort((a: any, b: any) => {
+              if (a.status === "CONFIRMED" && b.status !== "CONFIRMED") return -1;
+              if (b.status === "CONFIRMED" && a.status !== "CONFIRMED") return 1;
+              return 0;
             });
 
-            // De-duplicate contacts by doctor id
-            const uniqueMap = new Map<string, ChatContact>();
-            for (const c of list) {
-              if (!uniqueMap.has(c.id)) {
-                uniqueMap.set(c.id, c);
+            for (const a of sorted) {
+              const doc = a.doctor || docMap[a.doctorId] || {};
+              const docId = a.doctorId;
+              const rawName = a.doctorName || doc?.name || doc?.user?.name || "Dr. Priya Sharma";
+              const safeName = rawName.toLowerCase().includes("gregory house")
+                ? "Dr. Priya Sharma"
+                : formatDoctorName(rawName);
+              if (!map.has(docId)) {
+                map.set(docId, {
+                  id: docId,
+                  name: safeName,
+                  subtitle: a.doctorSpecialty || doc?.specialty || doc?.specialization || "Internal Medicine",
+                  avatarUrl: doc?.avatarUrl || doc?.user?.avatarUrl || getDoctorAvatar(safeName, doc?.photoUrl),
+                  appointmentId: a.id,
+                  date: a.date,
+                  time: a.time,
+                  status: (a.status || "PENDING").toUpperCase(),
+                });
               }
             }
-            const uniqueList = Array.from(uniqueMap.values());
-            setContacts(uniqueList);
-            if (uniqueList.length > 0) setSelectedContact(uniqueList[0]);
+            const list = Array.from(map.values());
+            setContacts(list);
+            if (list.length > 0) setSelectedContact(list[0]);
           }
         }
       } catch (err) {
@@ -223,15 +225,16 @@ export default function MessagesPage() {
     };
   }, []);
 
-  // 2. Poll messages when contact is selected
+  // 2. Live message polling using shared api client
   useEffect(() => {
     const apptId = selectedContact?.appointmentId;
     if (!apptId || !currentUser) {
       setMessages([]);
       return;
     }
-
     let isMounted = true;
+    setSendError(null);
+
     async function fetchMessages() {
       if (!apptId) return;
       try {
@@ -360,6 +363,7 @@ export default function MessagesPage() {
       : [
           "Hello Doctor, I am ready for the consultation.",
           "I have attached my latest lab report.",
+          "I have uploaded my latest vitals.",
           "Quick question about my prescribed dosage.",
         ];
 
@@ -485,7 +489,6 @@ export default function MessagesPage() {
           {/* Active Chat Thread */}
           {selectedContact ? (
             <div className="md:col-span-8 flex flex-col h-full bg-white dark:bg-[#0B1F33]">
-              {/* Thread Header */}
               <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-white/[0.08] px-6 py-4">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -602,7 +605,6 @@ export default function MessagesPage() {
 
                         {Boolean(m.text) && <p>{m.text}</p>}
                       </div>
-
                       <span className="mt-1 text-[11px] text-slate-400 px-1 inline-flex items-center gap-1">
                         {m.time} IST
                         {m.sender === "self" && (
@@ -665,6 +667,20 @@ export default function MessagesPage() {
                   >
                     {preset.type === "IMAGE" ? <ImageIcon className="h-3 w-3" /> : <FileText className="h-3 w-3" />}
                     <span>{preset.name.split("_")[0]}</span>
+                  </button>
+                ))}
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0 ml-1">
+                  Replies:
+                </span>
+                {quickReplies.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    disabled={isSending}
+                    onClick={() => sendMessage(q)}
+                    className="whitespace-nowrap shrink-0 rounded-full border border-slate-200/80 dark:border-white/[0.1] bg-[#F4F7F8] dark:bg-white/[0.04] px-3 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:border-[#006D77]/40 hover:text-[#006D77] dark:hover:text-[#83C5BE] transition-colors cursor-pointer"
+                  >
+                    {q}
                   </button>
                 ))}
               </div>

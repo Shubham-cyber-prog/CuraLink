@@ -4,6 +4,7 @@ import { authenticate } from '../middleware/auth.middleware';
 import { Role } from '../types/role';
 import { validateRequest } from '../middleware/validate.middleware';
 import { sendMessageSchema, getMessagesQuerySchema } from '../validators/message.validator';
+import { parsePaginationParams, buildPaginatedResponse } from '../validators/pagination.validator';
 
 import { parsePaginationParams, buildPaginatedResponse } from '../validators/pagination.validator';
 
@@ -74,6 +75,7 @@ router.get(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const appointmentId = String(req.query.appointmentId);
+      const { limit, page, cursor, skip } = parsePaginationParams(req.query);
 
       const { limit, page, cursor, skip } = parsePaginationParams(req.query);
 

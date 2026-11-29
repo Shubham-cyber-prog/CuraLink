@@ -33,7 +33,6 @@ export default function LoginScreen() {
 
   const [twoFaChallenge, setTwoFaChallenge] = useState<{ tempToken: string; email: string } | null>(null);
   const [twoFaCode, setTwoFaCode] = useState('');
-
   const [biometricCred, setBiometricCred] = useState<MobileBiometricCred | null>(null);
   const [biometricLabel, setBiometricLabel] = useState('Fingerprint');
   const [biometricAvailable, setBiometricAvailable] = useState(false);

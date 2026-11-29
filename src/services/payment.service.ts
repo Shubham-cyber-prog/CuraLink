@@ -140,7 +140,6 @@ export class PaymentService {
     } catch (err) {
       console.error('[PaymentService] Error importing email service:', err);
     }
-
     return updatedPayment;
   }
 
@@ -238,7 +237,6 @@ export class PaymentService {
     } catch (err) {
       console.error('[PaymentService] Error importing email service:', err);
     }
-
     return {
       payment,
       appointment: updatedAppointment,

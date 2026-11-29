@@ -167,8 +167,11 @@ export function TopNavbar() {
   const isActive = (href: string) => {
     const basePath = href.split("#")[0] || href;
     if (basePath === "/dashboard") return pathname === "/dashboard";
-    if (basePath === "/doctor-dashboard") return pathname === "/doctor-dashboard";
     if (basePath === "/admin-dashboard") return pathname.startsWith("/admin-dashboard");
+    if (basePath === "/doctor-dashboard") {
+      if (!href.includes("#") && href === "/doctor-dashboard") return pathname === "/doctor-dashboard";
+      return pathname === basePath || pathname.startsWith(basePath + "/");
+    }
     return pathname === basePath || pathname.startsWith(basePath + "/");
   };
 
@@ -263,7 +266,7 @@ export function TopNavbar() {
             </div>
           )}
 
-          {/* Messages Quick Action for both Patient and Doctor */}
+          {/* Messages (Patient & Doctor) */}
           {!isAdmin && (
             <Link
               href="/messages"

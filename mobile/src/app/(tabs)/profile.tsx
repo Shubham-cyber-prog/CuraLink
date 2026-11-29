@@ -32,6 +32,8 @@ import {
   Trash2,
   Sparkles,
   Upload,
+  AlertCircle,
+  Download,
 } from 'lucide-react-native';
 import {
   isNativeImagePickerAvailable,

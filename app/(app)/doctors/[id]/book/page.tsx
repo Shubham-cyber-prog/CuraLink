@@ -291,7 +291,6 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
               </div>
             </div>
           )}
-
           {paymentReceipt && (
             <div className="rounded-2xl bg-[#F4F7F8] dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/[0.08] p-4 text-left text-xs space-y-2">
               <div className="flex justify-between">
@@ -320,7 +319,7 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-            {consultationMode === "video" && paymentReceipt && createdAppointmentId && (
+            {paymentReceipt && createdAppointmentId && (
               <Link
                 href={`/consultation/${createdAppointmentId}`}
                 className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-[#006D77] hover:bg-[#005860] text-sm font-medium text-white shadow-sm"

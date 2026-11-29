@@ -26,7 +26,7 @@ export function PasswordInput({ label, error, className = "", id, ...props }: Pa
           {...props}
           id={inputId}
           type={showPassword ? "text" : "password"}
-          className={`w-full rounded-xl border bg-slate-50/70 dark:bg-white/[0.04] px-3.5 py-1.5 pr-10 text-sm text-[#0B1F33] dark:text-white transition-all duration-150 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-[#0B1F33] focus:outline-none focus:ring-2 focus:ring-[#006D77]/10 focus:border-[#006D77] dark:focus:border-[#83C5BE] ${
+          className={`w-full rounded-xl border bg-slate-50/70 dark:bg-white/[0.04] px-3.5 py-2 pr-10 text-sm text-[#0B1F33] dark:text-white transition-all duration-150 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-[#0B1120] focus:outline-none focus:ring-2 focus:ring-[#006D77]/20 focus:border-[#006D77] dark:focus:border-[#83C5BE] ${
             error ? "border-red-300 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500" : "border-slate-200/90 dark:border-white/10"
           } ${className}`}
         />

@@ -251,7 +251,7 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
               Two-Factor Verification
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Enter the 6-digit code for{" "}
+              Enter the 6-digit code from your authenticator app for{" "}
               <span className="font-semibold text-slate-700 dark:text-slate-200">{twoFaChallenge.email}</span>
             </p>
           </div>
@@ -261,7 +261,7 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
 
         <div className="flex flex-col gap-1">
           <label htmlFor="login-2fa-code" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-            Authenticator Code (or Backup Code)
+            Authenticator Code (or 8-character Backup Code)
           </label>
           <input
             id="login-2fa-code"
@@ -348,7 +348,7 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
         onSuccess={(user, token) => finishLogin(user, token)}
       />
 
-      {/* Biometric One-Tap Sign-In if available */}
+      {/* Real Fingerprint / Biometric One-Tap Sign-In */}
       {storedBiometric && (
         <button
           type="button"
@@ -367,6 +367,12 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
               : `One-Touch Sign In (${storedBiometric.name || storedBiometric.email})`}
           </span>
         </button>
+      )}
+      {!storedBiometric && biometricSupported && (
+        <p className="flex items-center justify-center gap-1.5 text-[10px] text-slate-400 dark:text-slate-500">
+          <Fingerprint className="h-3 w-3 text-[#006D77] dark:text-[#83C5BE]" />
+          <span>Fingerprint &amp; Passkey available in Settings &rarr; Security</span>
+        </p>
       )}
 
       {/* Divider - Compact */}
@@ -436,6 +442,21 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
         />
       </div>
 
+      {/* Remember Me */}
+      <div className="flex items-center justify-between pt-0.5">
+        <label className="flex items-center gap-2 cursor-pointer select-none group">
+          <input
+            type="checkbox"
+            checked={rememberMe}
+            onChange={(e) => setRememberMe(e.target.checked)}
+            className="h-3.5 w-3.5 rounded border-slate-300 dark:border-slate-600 text-[#006D77] focus:ring-[#006D77] cursor-pointer"
+          />
+          <span className="text-xs text-slate-600 dark:text-slate-300 group-hover:text-slate-900 dark:group-hover:text-white transition-colors">
+            Remember me
+          </span>
+        </label>
+      </div>
+
       {/* Cloudflare Turnstile Bot Protection - Compact */}
       <TurnstileWidget
         action="login"
@@ -463,8 +484,19 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
         )}
       </button>
 
-      {/* Practice Portal Quick Notice */}
-      <div className="pt-1 text-center border-t border-slate-100 dark:border-white/10">
+      {/* Sign Up Link & Practice Portal Quick Notice */}
+      <div className="pt-2 text-center space-y-1.5 border-t border-slate-100 dark:border-white/10">
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Don&apos;t have an account yet?{" "}
+          <Link
+            href="/register"
+            target="_self"
+            className="font-semibold text-[#006D77] dark:text-[#83C5BE] hover:text-[#00565e] dark:hover:text-teal-300 transition-colors underline-offset-4 hover:underline"
+          >
+            Create account
+          </Link>
+        </p>
+
         <p className="text-[10px] text-slate-400 dark:text-slate-500">
           🏥 Doctor or Clinician? Sign in above to automatically open your Doctor Dashboard.
         </p>

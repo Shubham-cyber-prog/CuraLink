@@ -101,6 +101,7 @@
     transform: translateX(0);
   }
 }
+
 @keyframes marquee {
   0% {
     transform: translateX(0);
@@ -112,6 +113,7 @@
 
 .animate-marquee {
   display: flex;
+  width: max-content;
   animation: marquee 32s linear infinite;
   will-change: transform;
 }

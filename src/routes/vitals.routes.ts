@@ -1,7 +1,12 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/prisma';
 import { authenticate } from '../middleware/auth.middleware';
+import { aiLimiter } from '../middleware/rate-limit.middleware';
 import { VitalsAiService } from '../services/vitals-ai.service';
+import {
+  extractVitalsFromImage,
+  parseVitalsFromVoiceInput,
+} from '../services/vitals-capture.service';
 import { Role } from '../types/role';
 import { validateRequest } from '../middleware/validate.middleware';
 import { createVitalLogSchema } from '../validators/vitals.validator';
@@ -123,11 +128,83 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
  * GET /api/vitals/trends
  * Formatted time-series dataset ready for SVG/Canvas graphing
  */
+/**
+ * POST /api/vitals/extract-from-image
+ * Extract vital readings from a photo of a home medical device (BP cuff, glucometer,
+ * pulse oximeter, thermometer, scale, or smartwatch screen) using Gemini Multimodal Vision.
+ */
+router.post('/extract-from-image', aiLimiter, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { imageBase64, mimeType } = req.body || {};
+    if (typeof imageBase64 !== 'string' || !imageBase64.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide an imageBase64 string of your monitor display.',
+      });
+    }
+
+    const result = await extractVitalsFromImage(
+      imageBase64,
+      typeof mimeType === 'string' ? mimeType : undefined
+    );
+
+    if ('error' in result) {
+      return res.status(result.status).json({
+        success: false,
+        message: result.error,
+      });
+    }
+
+    return res.json({
+      success: true,
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * POST /api/vitals/parse-voice
+ * Parse natural English or Hinglish spoken vitals text into structured readings.
+ */
+router.post('/parse-voice', aiLimiter, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { transcript } = req.body || {};
+    if (typeof transcript !== 'string' || !transcript.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please speak or enter vitals text to parse.',
+      });
+    }
+
+    if (transcript.length > 1000) {
+      return res.status(400).json({
+        success: false,
+        message: 'Transcript is too long (max 1000 characters).',
+      });
+    }
+
+    const result = await parseVitalsFromVoiceInput(transcript);
+    return res.json({
+      success: true,
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/trends', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
     const { days = '30' } = req.query;
-    const { limit, page, cursor, skip } = parsePaginationParams(req.query);
+    const parsedPagination = parsePaginationParams(req.query);
+    const limit = req.query.limit
+      ? parsedPagination.limit
+      : Math.min(200, Math.max(parsedPagination.limit, 100));
+    const { page, cursor } = parsedPagination;
+    const skip = req.query.limit ? parsedPagination.skip : (page - 1) * limit;
 
     let dateFilter: any = {};
     if (days !== 'all') {
@@ -167,6 +244,8 @@ router.get('/trends', async (req: Request, res: Response, next: NextFunction) =>
         weight: log.weight,
         heartRate: log.heartRate,
         spO2: log.spO2,
+        temperature: log.temperature,
+        notes: log.notes,
       };
     });
 

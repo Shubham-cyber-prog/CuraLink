@@ -24,8 +24,16 @@ import {
   RefreshCw,
   Sliders,
   ChevronRight,
+  Camera,
+  Mic,
+  Bluetooth,
+  Thermometer,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import SmartCaptureModal, {
+  CapturedVitalsDraft,
+  SmartCaptureTab,
+} from "@/components/vitals/SmartCaptureModal";
 
 interface TrendPoint {
   id: string;
@@ -39,6 +47,8 @@ interface TrendPoint {
   weight: number | null;
   heartRate: number | null;
   spO2: number | null;
+  temperature?: number | null;
+  notes?: string | null;
 }
 
 interface ClinicalAlert {
@@ -93,9 +103,12 @@ export default function VitalsMonitoringPage() {
 
   // Modal State
   const [isLogModalOpen, setIsLogModalOpen] = useState(false);
+  const [isSmartCaptureOpen, setIsSmartCaptureOpen] = useState(false);
+  const [smartCaptureTab, setSmartCaptureTab] = useState<SmartCaptureTab>("ppg");
   const [isSubmittingLog, setIsSubmittingLog] = useState(false);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [pageBannerMsg, setPageBannerMsg] = useState<string | null>(null);
 
   // Form Fields
   const [logForm, setLogForm] = useState({
@@ -106,9 +119,78 @@ export default function VitalsMonitoringPage() {
     weight: "",
     heartRate: "",
     spO2: "",
+    temperature: "",
     notes: "",
     recordedAt: new Date().toISOString().split("T")[0],
   });
+
+  // Derive latest recorded non-null reading independently per metric (never fallback to fake numbers)
+  const latestMetrics = useMemo(() => {
+    let glucose: TrendPoint | undefined;
+    let bp: TrendPoint | undefined;
+    let weight: TrendPoint | undefined;
+    let heartRate: TrendPoint | undefined;
+    let spO2: TrendPoint | undefined;
+    let temperature: TrendPoint | undefined;
+
+    for (let i = timeSeries.length - 1; i >= 0; i--) {
+      const pt = timeSeries[i];
+      if (!glucose && pt.bloodGlucose != null) glucose = pt;
+      if (!bp && pt.systolicBp != null && pt.diastolicBp != null) bp = pt;
+      if (!weight && pt.weight != null) weight = pt;
+      if (!heartRate && pt.heartRate != null) heartRate = pt;
+      if (!spO2 && pt.spO2 != null) spO2 = pt;
+      if (!temperature && pt.temperature != null) temperature = pt;
+    }
+    return { glucose, bp, weight, heartRate, spO2, temperature };
+  }, [timeSeries]);
+
+  const openSmartCapture = (tab: SmartCaptureTab) => {
+    setSmartCaptureTab(tab);
+    setIsSmartCaptureOpen(true);
+  };
+
+  const handleApplyCapturedDraft = (draft: CapturedVitalsDraft) => {
+    setLogForm((prev) => ({
+      ...prev,
+      bloodGlucose: draft.bloodGlucose != null ? String(draft.bloodGlucose) : prev.bloodGlucose,
+      glucoseType: draft.glucoseType || prev.glucoseType,
+      systolicBp: draft.systolicBp != null ? String(draft.systolicBp) : prev.systolicBp,
+      diastolicBp: draft.diastolicBp != null ? String(draft.diastolicBp) : prev.diastolicBp,
+      weight: draft.weight != null ? String(draft.weight) : prev.weight,
+      heartRate: draft.heartRate != null ? String(draft.heartRate) : prev.heartRate,
+      spO2: draft.spO2 != null ? String(draft.spO2) : prev.spO2,
+      temperature: draft.temperature != null ? String(draft.temperature) : prev.temperature,
+      notes: draft.notes || prev.notes,
+    }));
+    setFormError(null);
+    setIsLogModalOpen(true);
+  };
+
+  const handleSaveCapturedDirectly = async (draft: CapturedVitalsDraft) => {
+    const payload: Record<string, unknown> = {
+      recordedAt: new Date().toISOString(),
+    };
+    if (draft.bloodGlucose != null) {
+      payload.bloodGlucose = draft.bloodGlucose;
+      payload.glucoseType = draft.glucoseType || "RANDOM";
+    }
+    if (draft.systolicBp != null) payload.systolicBp = draft.systolicBp;
+    if (draft.diastolicBp != null) payload.diastolicBp = draft.diastolicBp;
+    if (draft.weight != null) payload.weight = draft.weight;
+    if (draft.heartRate != null) payload.heartRate = draft.heartRate;
+    if (draft.spO2 != null) payload.spO2 = draft.spO2;
+    if (draft.temperature != null) payload.temperature = draft.temperature;
+    if (draft.notes) payload.notes = draft.notes;
+
+    const res = await api.post("/vitals", payload);
+    if (!res?.success) {
+      throw new Error(res?.message || "Failed to save captured vitals.");
+    }
+    setPageBannerMsg("Captured home measurement saved to your clinical record.");
+    setTimeout(() => setPageBannerMsg(null), 5000);
+    await fetchVitalsData();
+  };
 
   // Fetch Trends & Insights
   const fetchVitalsData = async () => {
@@ -139,17 +221,39 @@ export default function VitalsMonitoringPage() {
     setFormSuccess(null);
 
     try {
+      if ((logForm.systolicBp && !logForm.diastolicBp) || (!logForm.systolicBp && logForm.diastolicBp)) {
+        setFormError("Please enter both Systolic and Diastolic BP numbers together.");
+        setIsSubmittingLog(false);
+        return;
+      }
+
+      if (
+        !logForm.bloodGlucose &&
+        !logForm.systolicBp &&
+        !logForm.weight &&
+        !logForm.heartRate &&
+        !logForm.spO2 &&
+        !logForm.temperature
+      ) {
+        setFormError("Please enter at least one vital reading (or use Smart Capture).");
+        setIsSubmittingLog(false);
+        return;
+      }
+
       const payload: any = {
-        glucoseType: logForm.glucoseType,
         notes: logForm.notes || undefined,
         recordedAt: logForm.recordedAt ? new Date(logForm.recordedAt).toISOString() : new Date().toISOString(),
       };
-      if (logForm.bloodGlucose) payload.bloodGlucose = parseFloat(logForm.bloodGlucose);
-      if (logForm.systolicBp) payload.systolicBp = parseInt(logForm.systolicBp);
-      if (logForm.diastolicBp) payload.diastolicBp = parseInt(logForm.diastolicBp);
+      if (logForm.bloodGlucose) {
+        payload.bloodGlucose = parseFloat(logForm.bloodGlucose);
+        payload.glucoseType = logForm.glucoseType;
+      }
+      if (logForm.systolicBp) payload.systolicBp = parseInt(logForm.systolicBp, 10);
+      if (logForm.diastolicBp) payload.diastolicBp = parseInt(logForm.diastolicBp, 10);
       if (logForm.weight) payload.weight = parseFloat(logForm.weight);
-      if (logForm.heartRate) payload.heartRate = parseInt(logForm.heartRate);
-      if (logForm.spO2) payload.spO2 = parseInt(logForm.spO2);
+      if (logForm.heartRate) payload.heartRate = parseInt(logForm.heartRate, 10);
+      if (logForm.spO2) payload.spO2 = parseFloat(logForm.spO2);
+      if (logForm.temperature) payload.temperature = parseFloat(logForm.temperature);
 
       const res = await api.post("/vitals", payload);
       if (res?.success) {
@@ -162,6 +266,7 @@ export default function VitalsMonitoringPage() {
           weight: "",
           heartRate: "",
           spO2: "",
+          temperature: "",
           notes: "",
           recordedAt: new Date().toISOString().split("T")[0],
         });
@@ -324,6 +429,13 @@ export default function VitalsMonitoringPage() {
 
             <div className="flex flex-wrap items-center gap-3">
               <button
+                onClick={() => openSmartCapture("ppg")}
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 font-bold text-sm backdrop-blur-md transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <Camera className="h-4 w-4 text-teal-300" />
+                Smart Measure (Camera / AI)
+              </button>
+              <button
                 onClick={() => setIsLogModalOpen(true)}
                 className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-sm shadow-md transition-all active:scale-[0.98] cursor-pointer"
               >
@@ -331,6 +443,114 @@ export default function VitalsMonitoringPage() {
                 Log Today&apos;s Vitals
               </button>
             </div>
+          </div>
+        </div>
+
+        {pageBannerMsg && (
+          <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-semibold flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{pageBannerMsg}</span>
+          </div>
+        )}
+
+        {/* Modern Home Measurement Launcher & Guide ("Ghar Baithe Kaise Naapein") */}
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-teal-600" />
+                Measure Vitals at Home (Modern Capture Modes)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Ghar baithe pulse phone camera se maapein, ya BP/Sugar/Oximeter monitor ki photo ya voice se 3 second mein log karein.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <button
+              type="button"
+              onClick={() => openSmartCapture("ppg")}
+              className="text-left p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-teal-500 hover:bg-teal-50/40 dark:hover:bg-teal-950/20 transition-all group cursor-pointer"
+            >
+              <div className="flex items-center justify-between">
+                <span className="p-2 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300">
+                  <Activity className="h-4 w-4" />
+                </span>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                  No Device Needed
+                </span>
+              </div>
+              <p className="mt-2.5 text-xs font-bold text-slate-900 dark:text-white group-hover:text-teal-700 dark:group-hover:text-teal-300">
+                Phone Camera Pulse (PPG)
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Place fingertip on camera lens to measure real BPM optically.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSmartCapture("photo")}
+              className="text-left p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-teal-500 hover:bg-teal-50/40 dark:hover:bg-teal-950/20 transition-all group cursor-pointer"
+            >
+              <div className="flex items-center justify-between">
+                <span className="p-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300">
+                  <Camera className="h-4 w-4" />
+                </span>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300">
+                  Gemini Vision
+                </span>
+              </div>
+              <p className="mt-2.5 text-xs font-bold text-slate-900 dark:text-white group-hover:text-teal-700 dark:group-hover:text-teal-300">
+                AI Device Photo Scan
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Snap Omron BP cuff, glucometer, oximeter, or smartwatch screen.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSmartCapture("voice")}
+              className="text-left p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-teal-500 hover:bg-teal-50/40 dark:hover:bg-teal-950/20 transition-all group cursor-pointer"
+            >
+              <div className="flex items-center justify-between">
+                <span className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+                  <Mic className="h-4 w-4" />
+                </span>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+                  Hinglish Ready
+                </span>
+              </div>
+              <p className="mt-2.5 text-xs font-bold text-slate-900 dark:text-white group-hover:text-teal-700 dark:group-hover:text-teal-300">
+                Voice Quick Dictation
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Speak &ldquo;BP 128 by 82, khali pet sugar 112&rdquo; to auto-fill.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSmartCapture("ble")}
+              className="text-left p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-teal-500 hover:bg-teal-50/40 dark:hover:bg-teal-950/20 transition-all group cursor-pointer"
+            >
+              <div className="flex items-center justify-between">
+                <span className="p-2 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300">
+                  <Bluetooth className="h-4 w-4" />
+                </span>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300">
+                  Wireless GATT
+                </span>
+              </div>
+              <p className="mt-2.5 text-xs font-bold text-slate-900 dark:text-white group-hover:text-teal-700 dark:group-hover:text-teal-300">
+                Bluetooth Health Sync
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Pair compatible wireless BP cuffs, oximeters &amp; HR sensors.
+              </p>
+            </button>
           </div>
         </div>
 
@@ -462,7 +682,9 @@ export default function VitalsMonitoringPage() {
             </div>
             <div className="mt-3 flex items-baseline gap-2">
               <span className="text-3xl font-black text-slate-900 dark:text-white">
-                {insights?.metricInsights.glucose?.currentValue ?? (timeSeries[timeSeries.length - 1]?.bloodGlucose || "--")}
+                {latestMetrics.glucose?.bloodGlucose ??
+                  insights?.metricInsights.glucose?.currentValue ??
+                  "--"}
               </span>
               <span className="text-xs font-medium text-slate-400">mg/dL</span>
             </div>
@@ -477,8 +699,12 @@ export default function VitalsMonitoringPage() {
                   <TrendingDown className="h-3.5 w-3.5" />
                   Improving Trend
                 </span>
+              ) : latestMetrics.glucose ? (
+                <span className="text-slate-500 font-medium">
+                  Latest: {latestMetrics.glucose.date}
+                </span>
               ) : (
-                <span className="text-slate-500 font-medium">Stable over 14d</span>
+                <span className="text-slate-400 font-medium">Not recorded yet</span>
               )}
             </div>
           </div>
@@ -500,7 +726,9 @@ export default function VitalsMonitoringPage() {
             </div>
             <div className="mt-3 flex items-baseline gap-1.5">
               <span className="text-3xl font-black text-slate-900 dark:text-white">
-                {timeSeries[timeSeries.length - 1]?.systolicBp || 120}/{timeSeries[timeSeries.length - 1]?.diastolicBp || 80}
+                {latestMetrics.bp
+                  ? `${latestMetrics.bp.systolicBp}/${latestMetrics.bp.diastolicBp}`
+                  : "--/--"}
               </span>
               <span className="text-xs font-medium text-slate-400">mmHg</span>
             </div>
@@ -510,8 +738,22 @@ export default function VitalsMonitoringPage() {
                   <TrendingUp className="h-3.5 w-3.5" />
                   +{insights.metricInsights.bloodPressure.deltaFromBaseline} mmHg (Drift)
                 </span>
+              ) : latestMetrics.bp?.systolicBp && latestMetrics.bp?.diastolicBp ? (
+                latestMetrics.bp.systolicBp >= 140 || latestMetrics.bp.diastolicBp >= 90 ? (
+                  <span className="text-rose-600 dark:text-rose-400 font-semibold">
+                    High BP ({latestMetrics.bp.date})
+                  </span>
+                ) : latestMetrics.bp.systolicBp >= 120 || latestMetrics.bp.diastolicBp >= 80 ? (
+                  <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                    Elevated ({latestMetrics.bp.date})
+                  </span>
+                ) : (
+                  <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                    Normal Range ({latestMetrics.bp.date})
+                  </span>
+                )
               ) : (
-                <span className="text-emerald-600 dark:text-emerald-400 font-medium">Optimal systolic</span>
+                <span className="text-slate-400 font-medium">Not recorded yet</span>
               )}
             </div>
           </div>
@@ -533,12 +775,14 @@ export default function VitalsMonitoringPage() {
             </div>
             <div className="mt-3 flex items-baseline gap-1.5">
               <span className="text-3xl font-black text-slate-900 dark:text-white">
-                {timeSeries[timeSeries.length - 1]?.weight || 68.5}
+                {latestMetrics.weight?.weight ?? "--"}
               </span>
               <span className="text-xs font-medium text-slate-400">kg</span>
             </div>
             <div className="mt-3 text-xs text-slate-500 dark:text-slate-400 font-medium">
-              BMI: ~23.4 (Normal)
+              {latestMetrics.weight
+                ? `Logged on ${latestMetrics.weight.date}`
+                : "Not recorded yet"}
             </div>
           </div>
 
@@ -552,17 +796,40 @@ export default function VitalsMonitoringPage() {
             </div>
             <div className="mt-3 flex items-baseline gap-2">
               <span className="text-3xl font-black text-slate-900 dark:text-white">
-                {timeSeries[timeSeries.length - 1]?.heartRate || 72}
+                {latestMetrics.heartRate?.heartRate ?? "--"}
               </span>
               <span className="text-xs font-medium text-slate-400">bpm</span>
               <span className="text-slate-300 dark:text-slate-700">|</span>
               <span className="text-xl font-bold text-slate-900 dark:text-white">
-                {timeSeries[timeSeries.length - 1]?.spO2 || 98}%
+                {latestMetrics.spO2?.spO2 != null ? `${latestMetrics.spO2.spO2}%` : "--%"}
               </span>
             </div>
-            <div className="mt-3 text-xs text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Normal Perfusion
+            <div className="mt-3 text-xs font-semibold flex items-center justify-between gap-2">
+              {latestMetrics.spO2?.spO2 != null ? (
+                latestMetrics.spO2.spO2 >= 95 ? (
+                  <span className="text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Normal Oxygen ({latestMetrics.spO2.date})
+                  </span>
+                ) : (
+                  <span className="text-rose-600 dark:text-rose-400 flex items-center gap-1">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    Low SpO2 — Recheck
+                  </span>
+                )
+              ) : latestMetrics.heartRate ? (
+                <span className="text-teal-600 dark:text-teal-400">
+                  Pulse logged {latestMetrics.heartRate.date}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openSmartCapture("ppg")}
+                  className="text-teal-700 dark:text-teal-400 hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <Camera className="h-3.5 w-3.5" /> Measure pulse with camera
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -629,15 +896,24 @@ export default function VitalsMonitoringPage() {
                 Loading longitudinal time series...
               </div>
             ) : activePoints.length === 0 ? (
-              <div className="h-[240px] flex flex-col items-center justify-center text-slate-400 text-xs space-y-2">
+              <div className="h-[240px] flex flex-col items-center justify-center text-slate-400 text-xs space-y-3">
                 <Activity className="h-8 w-8 text-slate-300" />
                 <p>No vitals recorded in this time range.</p>
-                <button
-                  onClick={() => setIsLogModalOpen(true)}
-                  className="px-3 py-1.5 rounded-lg bg-teal-600 text-white font-bold"
-                >
-                  Log Now
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openSmartCapture("ppg")}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-teal-600 text-teal-700 dark:text-teal-300 font-bold hover:bg-teal-50 dark:hover:bg-teal-950/40"
+                  >
+                    <Camera className="h-3.5 w-3.5" /> Measure via Camera / AI
+                  </button>
+                  <button
+                    onClick={() => setIsLogModalOpen(true)}
+                    className="px-3 py-1.5 rounded-lg bg-teal-600 text-white font-bold hover:bg-teal-700"
+                  >
+                    Log Manually
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -877,7 +1153,8 @@ export default function VitalsMonitoringPage() {
                   <th className="py-3 px-3">Blood Glucose</th>
                   <th className="py-3 px-3">Blood Pressure</th>
                   <th className="py-3 px-3">Weight</th>
-                  <th className="py-3 px-3">Heart Rate</th>
+                  <th className="py-3 px-3">Pulse / SpO2</th>
+                  <th className="py-3 px-3">Temp</th>
                   <th className="py-3 px-3">Notes</th>
                   <th className="py-3 px-3 text-right">Action</th>
                 </tr>
@@ -912,11 +1189,16 @@ export default function VitalsMonitoringPage() {
                         {log.weight ? `${log.weight} kg` : "--"}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap font-mono">
-                        {log.heartRate ? `${log.heartRate} bpm` : "--"}
+                        {log.heartRate || log.spO2 != null
+                          ? `${log.heartRate ? `${log.heartRate} bpm` : "--"} / ${log.spO2 != null ? `${log.spO2}%` : "--"}`
+                          : "--"}
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap font-mono">
+                        {log.temperature != null ? `${log.temperature} °F` : "--"}
                       </td>
                       <td className="py-3 px-3 text-slate-500 dark:text-slate-400 max-w-xs truncate">
-                        {log.glucoseType ? `[${log.glucoseType}] ` : ""}
-                        {(log as any).notes || "Routine log"}
+                        {log.glucoseType && log.bloodGlucose ? `[${log.glucoseType}] ` : ""}
+                        {log.notes || "Routine log"}
                       </td>
                       <td className="py-3 px-3 text-right whitespace-nowrap">
                         <button
@@ -944,7 +1226,7 @@ export default function VitalsMonitoringPage() {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 max-w-lg w-full shadow-2xl space-y-5"
+              className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 max-w-lg w-full shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto"
             >
               <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
                 <div className="flex items-center gap-2.5">
@@ -955,15 +1237,27 @@ export default function VitalsMonitoringPage() {
                     <h3 className="text-lg font-bold text-slate-900 dark:text-white">
                       Log Daily Health Vitals
                     </h3>
-                    <p className="text-xs text-slate-500">Record today&apos;s clinical numbers</p>
+                    <p className="text-xs text-slate-500">Enter manually or auto-fill via Smart Capture</p>
                   </div>
                 </div>
-                <button
-                  onClick={() => setIsLogModalOpen(false)}
-                  className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600"
-                >
-                  <X className="h-5 w-5" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsLogModalOpen(false);
+                      openSmartCapture("photo");
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 text-[11px] font-bold flex items-center gap-1 hover:bg-teal-100"
+                  >
+                    <Camera className="h-3.5 w-3.5" /> Scan / Camera
+                  </button>
+                  <button
+                    onClick={() => setIsLogModalOpen(false)}
+                    className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
               </div>
 
               {formSuccess && (
@@ -1069,6 +1363,55 @@ export default function VitalsMonitoringPage() {
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
                     />
                   </div>
+
+                  {/* SpO2 */}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      SpO2 Oxygen (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="50"
+                      max="100"
+                      placeholder="e.g. 98"
+                      value={logForm.spO2}
+                      onChange={(e) => setLogForm({ ...logForm, spO2: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Temperature */}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
+                      <Thermometer className="h-3.5 w-3.5 text-rose-500" /> Temperature (°F)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="85"
+                      max="115"
+                      placeholder="e.g. 98.6"
+                      value={logForm.temperature}
+                      onChange={(e) => setLogForm({ ...logForm, temperature: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Clinical Notes */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Notes / Context (optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={500}
+                    placeholder="e.g. Measured sitting after 5 min rest"
+                    value={logForm.notes}
+                    onChange={(e) => setLogForm({ ...logForm, notes: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
                 </div>
 
                 {/* Date Selection */}
@@ -1112,6 +1455,15 @@ export default function VitalsMonitoringPage() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Smart Capture Modal (Phone Camera PPG, Gemini Vision Photo OCR, Voice, Bluetooth BLE) */}
+      <SmartCaptureModal
+        isOpen={isSmartCaptureOpen}
+        initialTab={smartCaptureTab}
+        onClose={() => setIsSmartCaptureOpen(false)}
+        onApplyToForm={handleApplyCapturedDraft}
+        onSaveDirectly={handleSaveCapturedDirectly}
+      />
     </div>
   );
 }

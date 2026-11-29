@@ -11,13 +11,13 @@ import { doctorScheduleService } from './doctor-schedule.service';
 
 export interface CreateAppointmentInput {
   doctorId: string;
+  type?: 'VIDEO' | 'IN_PERSON';
+  mode?: 'VIDEO' | 'IN_PERSON';
   date?: string;
   time?: string;
   scheduledAt?: string; // ISO 8601 UTC timestamp
   timezone?: string;
   durationMinutes?: number;
-  type?: 'VIDEO' | 'IN_PERSON';
-  mode?: 'VIDEO' | 'IN_PERSON';
   note?: string;
 }
 

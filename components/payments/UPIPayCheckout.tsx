@@ -35,6 +35,10 @@ interface UPIQRData {
   currency: string;
   vpa: string;
   merchantName: string;
+  doctorName?: string;
+  doctorSpecialty?: string;
+  hospitalName?: string;
+  clinicAddress?: string;
   qrImage: string;
   upiUri: string;
   intentLinks: {
@@ -181,6 +185,29 @@ export function UPIPayCheckout({
           <span>₹0 Gateway Fee • Direct Bank Settlement</span>
         </div>
       </div>
+
+      {/* Doctor & Hospital Receiving Destination Card */}
+      {qrData && (
+        <div className="rounded-xl bg-slate-100/90 dark:bg-white/[0.04] p-3 text-xs flex items-center justify-between border border-slate-200/60 dark:border-white/[0.06]">
+          <div className="min-w-0">
+            <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
+              Settlement Beneficiary
+            </span>
+            <p className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+              {qrData.doctorName || doctorName}
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              {qrData.hospitalName || "Partner Hospital Facility"}
+            </p>
+          </div>
+          <div className="text-right shrink-0">
+            <span className="text-[10px] text-slate-400 block">UPI Routing</span>
+            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-[#006D77] dark:text-[#83C5BE]">
+              {qrData.settlementType === 'DIRECT_DOCTOR_VPA' ? 'Direct Doctor VPA' : 'Hospital Direct'}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Sub Tabs: QR Code vs Mobile Intent vs Custom UPI ID */}
       <div className="flex rounded-xl bg-slate-100 dark:bg-white/[0.04] p-1 text-xs">

@@ -26,9 +26,26 @@ import {
   LineChart,
   Sparkles,
   Zap,
+  Settings,
+  Smartphone,
+  Edit3,
+  X,
+  Save,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { api } from "@/lib/api";
+
+export interface DoctorPayoutConfig {
+  payoutUpiId: string;
+  hospitalName: string;
+  clinicAddress: string;
+  payoutMode: "DIRECT_UPI" | "PLATFORM_ESCROW";
+  bankName: string;
+  bankAccountNumber: string;
+  bankIfsc: string;
+  bankAccountName: string;
+  consultationFee: number;
+}
 
 type PeriodType = "1d" | "7d" | "1m" | "1y";
 type ChartMode = "area" | "bar";
@@ -82,6 +99,23 @@ export default function DoctorEarningsPage() {
   const [settlementReference, setSettlementReference] = useState<string | null>(null);
   const [hoveredPointIndex, setHoveredPointIndex] = useState<number | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>("Just now");
+
+  // Doctor Payout, Custom UPI VPA & Hospital Billing Settings State
+  const [payoutConfig, setPayoutConfig] = useState<DoctorPayoutConfig>({
+    payoutUpiId: "curalink.health@okaxis",
+    hospitalName: "Apollo Multi-Speciality Hospital",
+    clinicAddress: "South OPD Wing, New Delhi",
+    payoutMode: "DIRECT_UPI",
+    bankName: "HDFC Bank Ltd.",
+    bankAccountNumber: "501009283741",
+    bankIfsc: "HDFC0001242",
+    bankAccountName: "Attending Specialist",
+    consultationFee: 500,
+  });
+  const [isEditingPayout, setIsEditingPayout] = useState(false);
+  const [isSavingPayout, setIsSavingPayout] = useState(false);
+  const [payoutSaveMsg, setPayoutSaveMsg] = useState<string | null>(null);
+  const [payoutError, setPayoutError] = useState<string | null>(null);
 
   const [data, setData] = useState<EarningsData>({
     period: "7d",
@@ -180,6 +214,24 @@ export default function DoctorEarningsPage() {
     fetchEarnings(period);
   }, [period, fetchEarnings]);
 
+  // Load doctor's custom payout and hospital billing configuration from server
+  useEffect(() => {
+    const fetchPayoutSettings = async () => {
+      try {
+        const res = await api.get("/doctor/me/payout-settings");
+        if (res?.success && res.data) {
+          setPayoutConfig((prev) => ({
+            ...prev,
+            ...(res.data as any),
+          }));
+        }
+      } catch {
+        // Fallback to active defaults
+      }
+    };
+    fetchPayoutSettings();
+  }, []);
+
   // Real-time polling every 12 seconds so whenever someone sends money, the earnings fetch automatically!
   useEffect(() => {
     const timer = setInterval(() => {
@@ -250,16 +302,46 @@ export default function DoctorEarningsPage() {
     return { points, pathD, areaD, width, height, paddingX, paddingY, bottomY };
   }, [data.chartData, maxChartAmount]);
 
-  const handleWithdraw = () => {
+  const handleWithdraw = async () => {
     if (data.pendingPayout <= 0) return;
     setIsWithdrawing(true);
-    setTimeout(() => {
+    try {
+      const res = await api.post("/doctor/me/withdraw", { amount: data.pendingPayout });
+      if (res?.success && res.data) {
+        setSettlementReference(res.data.referenceId || `IMPS-${Date.now().toString().slice(-8)}`);
+        setWithdrawSuccess(true);
+        setData((prev) => ({ ...prev, pendingPayout: 0 }));
+        setTimeout(() => setWithdrawSuccess(false), 8000);
+      } else {
+        throw new Error(res?.message || "Failed to process withdrawal");
+      }
+    } catch (err: any) {
+      alert(err?.message || "Withdrawal failed. Please retry.");
+    } finally {
       setIsWithdrawing(false);
-      setWithdrawSuccess(true);
-      setSettlementReference(`IMPS-${Date.now().toString().slice(-8)}`);
-      setData((prev) => ({ ...prev, pendingPayout: 0 }));
-      setTimeout(() => setWithdrawSuccess(false), 5000);
-    }, 1200);
+    }
+  };
+
+  const handleSavePayoutSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSavingPayout(true);
+    setPayoutError(null);
+    setPayoutSaveMsg(null);
+    try {
+      const res = await api.put("/doctor/me/payout-settings", payoutConfig);
+      if (!res?.success) {
+        throw new Error(res?.message || "Failed to update payout settings");
+      }
+      setPayoutSaveMsg("Payment & Payout settings updated! Patient payments will route to this UPI VPA.");
+      setTimeout(() => {
+        setIsEditingPayout(false);
+        setPayoutSaveMsg(null);
+      }, 2000);
+    } catch (err: any) {
+      setPayoutError(err?.message || "Could not save payout settings. Please verify details.");
+    } finally {
+      setIsSavingPayout(false);
+    }
   };
 
   const handleExportCSV = () => {
@@ -823,32 +905,42 @@ export default function DoctorEarningsPage() {
                   </div>
                   <div>
                     <h4 className="text-sm font-bold text-[#0B1F33] dark:text-white">
-                      Direct Payout
+                      Payout &amp; Billing
                     </h4>
                     <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                      Verified Escrow Settlement
+                      {payoutConfig.payoutMode === "DIRECT_UPI" ? "Direct UPI Routing" : "Escrow Settlement"}
                     </p>
                   </div>
                 </div>
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                  <ShieldCheck className="h-3 w-3" />
-                  Active
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsEditingPayout(true)}
+                  className="inline-flex items-center gap-1 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.08] dark:hover:bg-white/[0.12] border border-slate-200/80 dark:border-white/[0.1] px-2.5 py-1 text-[11px] font-bold text-[#006D77] dark:text-[#83C5BE] transition-colors cursor-pointer"
+                >
+                  <Edit3 className="h-3 w-3" />
+                  <span>Configure</span>
+                </button>
               </div>
 
-              {/* Bank preview */}
-              <div className="rounded-2xl bg-slate-50 dark:bg-[#112A44] p-3.5 border border-slate-200/70 dark:border-slate-700/60 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-[#0B1F33] dark:text-white">
-                    HDFC Bank Ltd.
+              {/* Hospital & UPI preview */}
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#112A44] p-3.5 border border-slate-200/70 dark:border-slate-700/60 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-[#0B1F33] dark:text-white truncate">
+                    {payoutConfig.hospitalName || "Partner Hospital"}
                   </span>
-                  <span className="text-xs font-bold font-mono text-emerald-600 dark:text-emerald-400">
+                  <span className="text-xs font-bold font-mono text-emerald-600 dark:text-emerald-400 shrink-0">
                     ₹{data.pendingPayout.toLocaleString("en-IN")}
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  A/C: •••••••• 8492 · IFSC: HDFC0001242
-                </p>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
+                  <p className="flex items-center gap-1 font-mono text-slate-700 dark:text-slate-300">
+                    <Smartphone className="h-3 w-3 text-[#006D77]" />
+                    <span>UPI VPA: {payoutConfig.payoutUpiId}</span>
+                  </p>
+                  <p className="truncate">
+                    Bank: {payoutConfig.bankName} (•••• {payoutConfig.bankAccountNumber.slice(-4) || "8492"}) &bull; Fee: ₹{payoutConfig.consultationFee}
+                  </p>
+                </div>
               </div>
 
               <button
@@ -944,6 +1036,262 @@ export default function DoctorEarningsPage() {
             </table>
           </div>
         </div>
+
+        {/* ── 5. DOCTOR & HOSPITAL PAYOUT CONFIGURATION MODAL (AFTERQUERY BILLING PORTAL) ── */}
+        <AnimatePresence>
+          {isEditingPayout && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1F33]/70 backdrop-blur-xs p-4 overflow-y-auto">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                className="relative w-full max-w-2xl rounded-3xl bg-white dark:bg-[#0B1F33] border border-slate-200/90 dark:border-white/[0.1] shadow-2xl overflow-hidden my-8"
+              >
+                {/* Header Banner */}
+                <div className="flex items-center justify-between px-6 py-4 bg-gradient-to-r from-[#0B1F33] via-[#0E3145] to-[#006D77] text-white">
+                  <div className="flex items-center gap-2.5">
+                    <div className="h-8 w-8 rounded-lg bg-[#83C5BE]/20 flex items-center justify-center text-[#83C5BE]">
+                      <Settings className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold">Doctor &amp; Hospital Payout Portal</h3>
+                      <p className="text-[11px] text-[#83C5BE]">Configure how and where your consultation fees are routed</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingPayout(false)}
+                    className="h-8 w-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleSavePayoutSettings} className="p-6 space-y-5 text-xs max-h-[80vh] overflow-y-auto">
+                  {/* Mode Selector */}
+                  <div className="space-y-2">
+                    <label className="font-bold text-slate-800 dark:text-white uppercase tracking-wider text-[11px]">
+                      Payment Collection &amp; Routing Mode
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setPayoutConfig((prev) => ({ ...prev, payoutMode: "DIRECT_UPI" }))}
+                        className={`p-3.5 rounded-2xl border text-left space-y-1 transition-all cursor-pointer ${
+                          payoutConfig.payoutMode === "DIRECT_UPI"
+                            ? "border-[#006D77] bg-[#006D77]/10 text-[#006D77] dark:text-[#83C5BE] font-semibold"
+                            : "border-slate-200 dark:border-white/[0.08] hover:bg-slate-50 dark:hover:bg-white/[0.02]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-xs">Direct Doctor UPI (UPIPay)</span>
+                          <span className="text-[10px] bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold px-2 py-0.5 rounded-full">
+                            ₹0 Fee
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 font-normal">
+                          Patients scan UPI QR directly to your doctor / hospital VPA with direct bank settlement.
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setPayoutConfig((prev) => ({ ...prev, payoutMode: "PLATFORM_ESCROW" }))}
+                        className={`p-3.5 rounded-2xl border text-left space-y-1 transition-all cursor-pointer ${
+                          payoutConfig.payoutMode === "PLATFORM_ESCROW"
+                            ? "border-[#006D77] bg-[#006D77]/10 text-[#006D77] dark:text-[#83C5BE] font-semibold"
+                            : "border-slate-200 dark:border-white/[0.08] hover:bg-slate-50 dark:hover:bg-white/[0.02]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-xs">Platform Escrow Ledger</span>
+                          <span className="text-[10px] bg-slate-200 dark:bg-white/10 text-slate-700 dark:text-slate-300 font-bold px-2 py-0.5 rounded-full">
+                            Automated
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 font-normal">
+                          CuraLink collects patient fees and settles into your bank account with transparent accounting.
+                        </p>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Doctor / Hospital UPI VPA */}
+                  <div className="space-y-1.5 rounded-2xl bg-slate-50 dark:bg-white/[0.03] p-4 border border-slate-200/70 dark:border-white/[0.06]">
+                    <label className="font-bold text-slate-800 dark:text-white flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <Smartphone className="h-3.5 w-3.5 text-[#006D77]" />
+                        <span>Doctor / Hospital UPI VPA (Direct Payment Address)</span>
+                      </span>
+                      <span className="text-[10px] text-emerald-600 font-bold">100% Direct Receipt</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={payoutConfig.payoutUpiId}
+                      onChange={(e) => setPayoutConfig((prev) => ({ ...prev, payoutUpiId: e.target.value.trim() }))}
+                      placeholder="e.g. dr.sharma@okaxis or apollo.billing@hdfcbank"
+                      className="w-full h-10 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#071320] px-3.5 font-mono text-sm text-slate-900 dark:text-white focus:border-[#006D77] focus:outline-none"
+                      required
+                    />
+                    <p className="text-[10px] text-slate-400">
+                      When patients book you, UPIPay locks your consultation fee into this VPA.
+                    </p>
+                  </div>
+
+                  {/* Hospital & Facility Particulars */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="font-medium text-slate-700 dark:text-slate-300">
+                        Hospital / Healthcare Facility Name
+                      </label>
+                      <input
+                        type="text"
+                        value={payoutConfig.hospitalName}
+                        onChange={(e) => setPayoutConfig((prev) => ({ ...prev, hospitalName: e.target.value }))}
+                        placeholder="e.g. Apollo Multi-Speciality Hospital"
+                        className="w-full h-9.5 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#071320] px-3 text-xs text-slate-900 dark:text-white focus:border-[#006D77] focus:bg-white focus:outline-none"
+                        required
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="font-medium text-slate-700 dark:text-slate-300">
+                        Consultation Fee (₹ INR)
+                      </label>
+                      <input
+                        type="number"
+                        min={100}
+                        max={15000}
+                        value={payoutConfig.consultationFee}
+                        onChange={(e) => setPayoutConfig((prev) => ({ ...prev, consultationFee: Number(e.target.value) }))}
+                        className="w-full h-9.5 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#071320] px-3 font-mono font-bold text-xs text-slate-900 dark:text-white focus:border-[#006D77] focus:bg-white focus:outline-none"
+                        required
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2 space-y-1">
+                      <label className="font-medium text-slate-700 dark:text-slate-300">
+                        Clinic OPD Location &amp; Campus Address
+                      </label>
+                      <input
+                        type="text"
+                        value={payoutConfig.clinicAddress}
+                        onChange={(e) => setPayoutConfig((prev) => ({ ...prev, clinicAddress: e.target.value }))}
+                        placeholder="e.g. OPD Block 2, Ground Floor, Sarita Vihar, New Delhi"
+                        className="w-full h-9.5 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#071320] px-3 text-xs text-slate-900 dark:text-white focus:border-[#006D77] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Bank Account Details */}
+                  <div className="space-y-3 rounded-2xl bg-slate-50 dark:bg-white/[0.03] p-4 border border-slate-200/70 dark:border-white/[0.06]">
+                    <div className="flex items-center gap-2">
+                      <Building2 className="h-4 w-4 text-[#006D77]" />
+                      <span className="font-bold text-slate-800 dark:text-white">
+                        Bank Settlement Account (For IMPS / Direct Credit)
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          Bank Name
+                        </label>
+                        <input
+                          type="text"
+                          value={payoutConfig.bankName}
+                          onChange={(e) => setPayoutConfig((prev) => ({ ...prev, bankName: e.target.value }))}
+                          placeholder="e.g. HDFC Bank Ltd."
+                          className="w-full h-9 rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#071320] px-3 text-xs text-slate-900 dark:text-white focus:border-[#006D77] focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          Account Number
+                        </label>
+                        <input
+                          type="text"
+                          value={payoutConfig.bankAccountNumber}
+                          onChange={(e) => setPayoutConfig((prev) => ({ ...prev, bankAccountNumber: e.target.value }))}
+                          placeholder="e.g. 501009283741"
+                          className="w-full h-9 rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#071320] px-3 font-mono text-xs text-slate-900 dark:text-white focus:border-[#006D77] focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          IFSC Code
+                        </label>
+                        <input
+                          type="text"
+                          value={payoutConfig.bankIfsc}
+                          onChange={(e) => setPayoutConfig((prev) => ({ ...prev, bankIfsc: e.target.value.toUpperCase() }))}
+                          placeholder="e.g. HDFC0001242"
+                          className="w-full h-9 rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#071320] px-3 font-mono text-xs text-slate-900 dark:text-white focus:border-[#006D77] focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          Beneficiary Legal Name
+                        </label>
+                        <input
+                          type="text"
+                          value={payoutConfig.bankAccountName}
+                          onChange={(e) => setPayoutConfig((prev) => ({ ...prev, bankAccountName: e.target.value }))}
+                          placeholder="e.g. Dr. Arjun Mehta"
+                          className="w-full h-9 rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#071320] px-3 text-xs text-slate-900 dark:text-white focus:border-[#006D77] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {payoutSaveMsg && (
+                    <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-semibold">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                      <span>{payoutSaveMsg}</span>
+                    </div>
+                  )}
+
+                  {payoutError && (
+                    <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300 text-xs font-semibold">
+                      <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+                      <span>{payoutError}</span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200/80 dark:border-white/[0.08]">
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingPayout(false)}
+                      className="px-5 py-2.5 rounded-full border border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-slate-300 font-semibold text-xs hover:bg-slate-50 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingPayout}
+                      className="inline-flex items-center gap-1.5 px-6 py-2.5 rounded-full bg-[#006D77] hover:bg-[#005860] text-white font-bold text-xs shadow-xs cursor-pointer disabled:opacity-60"
+                    >
+                      {isSavingPayout ? (
+                        <>
+                          <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                          <span>Saving Payout Routing...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Save className="h-3.5 w-3.5" />
+                          <span>Save Payout Settings</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </form>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

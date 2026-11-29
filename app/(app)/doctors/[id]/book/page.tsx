@@ -35,6 +35,7 @@ import {
 } from "@/lib/clinical-formatters";
 import { PaymentReceipt } from "@/components/payments/PaymentCheckoutModal";
 import { UPIPayCheckout } from "@/components/payments/UPIPayCheckout";
+import { ClinicalReceipt } from "@/components/payments/ClinicalReceipt";
 
 const UPI_APPS = [
   { label: "Google Pay", suffix: "@okaxis" },
@@ -267,6 +268,27 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
   const docAvatar = getDoctorAvatar(docName, doctor.photoUrl);
   const fee = doctor.consultationFee || 500;
 
+  if (isSuccess && paymentReceipt) {
+    return (
+      <div className="mx-auto max-w-2xl py-8">
+        <ClinicalReceipt
+          receipt={{
+            ...paymentReceipt,
+            appointmentId: createdAppointmentId || undefined,
+            doctorName: docName,
+            doctorSpecialty: doctor.specialty || doctor.specialization,
+            medicalLicenseNumber: doctor.medicalLicenseNumber,
+            hospitalName: doctor.hospitalName || "Apollo Multi-Speciality Hospital",
+            clinicAddress: doctor.clinicAddress || "New Delhi OPD Campus",
+            date: selectedDate,
+            time: selectedTime,
+            consultationType: consultationMode === "video" ? "Encrypted HD Telehealth Video" : "Hospital OPD Walk-in",
+          }}
+        />
+      </div>
+    );
+  }
+
   if (isSuccess) {
     return (
       <div className="mx-auto max-w-xl py-10">
@@ -277,10 +299,10 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
 
           <div>
             <h2 className="font-serif text-3xl text-[#0B1F33] dark:text-white">
-              {paymentReceipt ? "Payment Successful & Confirmed" : "Appointment Requested"}
+              Appointment Requested
             </h2>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Your consultation with <strong className="text-[#0B1F33] dark:text-white">{docName}</strong> is scheduled for{" "}
+              Your consultation with <strong className="text-[#0B1F33] dark:text-white">{docName}</strong> is reserved for{" "}
               <strong className="text-[#006D77] dark:text-[#83C5BE]">{formatDateIST(selectedDate)}</strong> at{" "}
               <strong className="text-[#006D77] dark:text-[#83C5BE]">{selectedTime} IST</strong>.
             </p>
@@ -313,59 +335,18 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
               </div>
             </div>
           )}
-          {paymentReceipt && (
-            <div className="rounded-2xl bg-[#F4F7F8] dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/[0.08] p-4 text-left text-xs space-y-2">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Transaction ID</span>
-                <span className="font-mono font-semibold text-[#006D77] dark:text-[#83C5BE]">
-                  {paymentReceipt.transactionId}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Payment Method</span>
-                <span className="font-medium text-[#0B1F33] dark:text-white">
-                  {paymentReceipt.method} ({paymentReceipt.methodDetail})
-                </span>
-              </div>
-              <div className="flex justify-between pt-2 border-t border-slate-200/70 dark:border-white/[0.08] text-sm">
-                <span className="font-semibold text-[#0B1F33] dark:text-white">Amount Paid</span>
-                <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                  ₹{paymentReceipt.amount} INR
-                </span>
-              </div>
-            </div>
-          )}
 
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            ✉️ Official booking confirmation and receipt have been dispatched to your registered email.
+            You chose &quot;Pay Later&quot;. You can complete payment at any time from your Appointments dashboard.
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-            {paymentReceipt && createdAppointmentId && (
-              <Link
-                href={`/consultation/${createdAppointmentId}`}
-                className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-[#006D77] hover:bg-[#005860] text-sm font-medium text-white shadow-sm"
-              >
-                <Video className="h-4 w-4" />
-                <span>Join Video Room</span>
-              </Link>
-            )}
             <Link
               href="/appointments"
-              className="inline-flex items-center h-10 px-5 rounded-full bg-[#0B1F33] hover:bg-[#132E47] dark:bg-white/10 text-sm font-medium text-white"
+              className="inline-flex items-center h-10 px-6 rounded-full bg-[#006D77] hover:bg-[#005860] text-sm font-medium text-white shadow-sm"
             >
-              View Appointments
+              Go to Appointments
             </Link>
-            {paymentReceipt && (
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 h-10 px-4 rounded-full border border-slate-200 dark:border-white/[0.12] text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer"
-              >
-                <Printer className="h-4 w-4" />
-                <span>Print Receipt</span>
-              </button>
-            )}
           </div>
         </div>
       </div>
@@ -416,13 +397,12 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                   setStep(s.num as 1 | 2 | 3);
                 }
               }}
-              className={`text-left px-4 py-2.5 rounded-full border text-xs font-semibold transition-all cursor-pointer ${
-                step === s.num
+              className={`text-left px-4 py-2.5 rounded-full border text-xs font-semibold transition-all cursor-pointer ${step === s.num
                   ? "border-[#006D77] bg-[#006D77] text-white shadow-xs"
                   : step > s.num
-                  ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300"
-                  : "border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0B1F33] text-slate-400"
-              }`}
+                    ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300"
+                    : "border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0B1F33] text-slate-400"
+                }`}
             >
               {s.title}
             </button>
@@ -476,11 +456,10 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                 <button
                   type="button"
                   onClick={() => setConsultationMode("video")}
-                  className={`flex items-start gap-3.5 rounded-[20px] border p-5 text-left transition-all cursor-pointer ${
-                    consultationMode === "video"
+                  className={`flex items-start gap-3.5 rounded-[20px] border p-5 text-left transition-all cursor-pointer ${consultationMode === "video"
                       ? "border-[#006D77] bg-white dark:bg-[#0B1F33] ring-2 ring-[#006D77]/20 shadow-sm"
                       : "border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0B1F33] hover:border-slate-300"
-                  }`}
+                    }`}
                 >
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#006D77]/10 text-[#006D77] dark:text-[#83C5BE]">
                     <Video className="h-5 w-5" />
@@ -498,11 +477,10 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                 <button
                   type="button"
                   onClick={() => setConsultationMode("in-person")}
-                  className={`flex items-start gap-3.5 rounded-[20px] border p-5 text-left transition-all cursor-pointer ${
-                    consultationMode === "in-person"
+                  className={`flex items-start gap-3.5 rounded-[20px] border p-5 text-left transition-all cursor-pointer ${consultationMode === "in-person"
                       ? "border-[#006D77] bg-white dark:bg-[#0B1F33] ring-2 ring-[#006D77]/20 shadow-sm"
                       : "border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0B1F33] hover:border-slate-300"
-                  }`}
+                    }`}
                 >
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-slate-300">
                     <MapPin className="h-5 w-5" />
@@ -563,11 +541,10 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                             const availableTimes = slot.slots || slot.times || [];
                             if (availableTimes[0]) setSelectedTime(availableTimes[0]);
                           }}
-                          className={`rounded-full px-4 py-2 text-xs font-semibold transition-all cursor-pointer border ${
-                            isSelected
+                          className={`rounded-full px-4 py-2 text-xs font-semibold transition-all cursor-pointer border ${isSelected
                               ? "border-[#006D77] bg-[#006D77] text-white shadow-xs"
                               : "border-slate-200 dark:border-white/[0.1] bg-[#F4F7F8] dark:bg-white/[0.04] text-slate-700 dark:text-slate-300 hover:border-slate-300"
-                          }`}
+                            }`}
                         >
                           {formatDateIST(slot.date)}
                         </button>
@@ -586,11 +563,10 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                             key={t}
                             type="button"
                             onClick={() => setSelectedTime(t)}
-                            className={`rounded-full py-2.5 px-3 text-xs font-medium transition-all cursor-pointer border text-center ${
-                              isSelected
+                            className={`rounded-full py-2.5 px-3 text-xs font-medium transition-all cursor-pointer border text-center ${isSelected
                                 ? "border-[#006D77] bg-[#006D77]/10 text-[#006D77] dark:text-[#83C5BE] font-semibold"
                                 : "border-slate-200 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] text-slate-700 dark:text-slate-300 hover:border-slate-300"
-                            }`}
+                              }`}
                           >
                             <Clock className="h-3 w-3 inline mr-1 opacity-70" />
                             {t}
@@ -608,11 +584,10 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                         key={d}
                         type="button"
                         onClick={() => setSelectedDate(d)}
-                        className={`rounded-full px-4 py-2 text-xs font-semibold border cursor-pointer ${
-                          selectedDate === d
+                        className={`rounded-full px-4 py-2 text-xs font-semibold border cursor-pointer ${selectedDate === d
                             ? "border-[#006D77] bg-[#006D77] text-white"
                             : "border-slate-200 bg-[#F4F7F8] text-slate-700"
-                        }`}
+                          }`}
                       >
                         {formatDateIST(d)}
                       </button>
@@ -624,11 +599,10 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                         key={t}
                         type="button"
                         onClick={() => setSelectedTime(t)}
-                        className={`rounded-full py-2.5 text-xs font-semibold border cursor-pointer ${
-                          selectedTime === t
+                        className={`rounded-full py-2.5 text-xs font-semibold border cursor-pointer ${selectedTime === t
                             ? "border-[#006D77] bg-[#006D77]/10 text-[#006D77]"
                             : "border-slate-200"
-                        }`}
+                          }`}
                       >
                         {t}
                       </button>
@@ -739,11 +713,10 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                         setPaymentMethod(m.key);
                         setError(null);
                       }}
-                      className={`flex flex-col items-center justify-center gap-1.5 rounded-2xl border py-3.5 px-2 text-xs font-medium text-center transition-all cursor-pointer ${
-                        active
+                      className={`flex flex-col items-center justify-center gap-1.5 rounded-2xl border py-3.5 px-2 text-xs font-medium text-center transition-all cursor-pointer ${active
                           ? "border-[#006D77] bg-[#006D77]/[0.08] text-[#006D77] dark:text-[#83C5BE] font-semibold"
                           : "border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/[0.04]"
-                      }`}
+                        }`}
                     >
                       <Icon className="h-4 w-4" />
                       <span>{m.label}</span>
@@ -813,11 +786,10 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                       key={bank}
                       type="button"
                       onClick={() => setSelectedBank(bank)}
-                      className={`rounded-xl border px-3 py-2.5 text-left text-xs font-medium cursor-pointer ${
-                        selectedBank === bank
+                      className={`rounded-xl border px-3 py-2.5 text-left text-xs font-medium cursor-pointer ${selectedBank === bank
                           ? "border-[#006D77] bg-[#006D77]/[0.08] text-[#006D77] dark:text-[#83C5BE] font-semibold"
                           : "border-slate-200 dark:border-white/[0.1] text-slate-700 dark:text-slate-300"
-                      }`}
+                        }`}
                     >
                       {bank}
                     </button>

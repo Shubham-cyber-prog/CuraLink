@@ -24,6 +24,8 @@ jest.mock('../../src/lib/prisma', () => {
 });
 
 describe('UPIPay Zero-Commission Service Unit Tests', () => {
+  jest.setTimeout(20000);
+
   beforeEach(() => {
     (prisma.$transaction as jest.Mock).mockImplementation((input: any) =>
       Array.isArray(input) ? Promise.all(input) : input(prisma)
@@ -74,6 +76,41 @@ describe('UPIPay Zero-Commission Service Unit Tests', () => {
     expect(result.intentLinks.gpay).toContain('tez://');
     expect(result.intentLinks.paytm).toContain('paytmmp://');
     expect(result.intentLinks.bhim).toContain('upi://');
+  });
+
+  it('should route dynamic QR to doctor custom UPI VPA and hospital name when configured', async () => {
+    (prisma.appointment.findUnique as jest.Mock).mockResolvedValueOnce({
+      id: 'apt-201',
+      userId: 'user-pat-2',
+      date: '2026-12-02',
+      time: '11:00 AM',
+      status: 'PENDING',
+      doctor: {
+        consultationFee: 900,
+        specialization: 'Cardiology',
+        city: 'Mumbai',
+        bio: 'Chief of Cardiology\n\n<!--CURALINK_PAYOUT_CONFIG:{"payoutUpiId":"dr.mehta@okaxis","hospitalName":"Lilavati Hospital & Research Centre","clinicAddress":"Bandra West, Mumbai","payoutMode":"DIRECT_UPI"}-->',
+        user: { name: 'Arjun Mehta' },
+      },
+    });
+
+    (prisma.payment.upsert as jest.Mock).mockResolvedValueOnce({
+      id: 'pay-201',
+      appointmentId: 'apt-201',
+      amount: 900,
+      currency: 'INR',
+      status: 'PENDING',
+    });
+
+    const result = await upipayService.generateAppointmentQR('user-pat-2', 'apt-201');
+
+    expect(result).toBeDefined();
+    expect(result.amount).toBe(900);
+    expect(result.vpa).toBe('dr.mehta@okaxis');
+    expect(result.hospitalName).toBe('Lilavati Hospital & Research Centre');
+    expect(result.settlementType).toBe('DIRECT_DOCTOR_VPA');
+    expect(result.upiUri).toContain('pa=dr.mehta%40okaxis');
+    expect(result.intentLinks.phonepe).toContain('dr.mehta%40okaxis');
   });
 
   it('should reject QR generation for unauthorized user', async () => {

@@ -9,6 +9,7 @@ import { validateRequest } from '../middleware/validate.middleware';
 import { issuePrescriptionSchema } from '../validators/prescription.validator';
 import { parsePaginationParams, buildPaginatedResponse } from '../validators/pagination.validator';
 import { doctorController } from '../controllers/doctor.controller';
+import { doctorPayoutService } from '../services/doctor-payout.service';
 
 const router = Router();
 
@@ -21,6 +22,60 @@ router.get('/', (req, res, next) => doctorController.getMyProfile(req, res, next
 router.get('/profile', (req, res, next) => doctorController.getMyProfile(req, res, next));
 router.patch('/profile', (req, res, next) => doctorController.updateMyProfile(req, res, next));
 router.put('/profile', (req, res, next) => doctorController.updateMyProfile(req, res, next));
+
+/**
+ * GET /api/doctor/me/payout-settings
+ * Retrieve doctor's custom UPI VPA, Bank account, Hospital/Clinic name, and payout mode
+ */
+router.get('/payout-settings', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const doctorUserId = req.user!.id;
+    const settings = await doctorPayoutService.getDoctorPayoutSettings(doctorUserId);
+    res.status(200).json({
+      success: true,
+      data: settings,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * PUT /api/doctor/me/payout-settings
+ * Update doctor's custom UPI VPA, Bank account, Hospital/Clinic name, fee, and payout mode
+ */
+router.put('/payout-settings', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const doctorUserId = req.user!.id;
+    const updated = await doctorPayoutService.updateDoctorPayoutSettings(doctorUserId, req.body || {});
+    res.status(200).json({
+      success: true,
+      message: 'Doctor payout and hospital billing settings saved successfully',
+      data: updated,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/doctor/me/withdraw
+ * Initiate instantaneous payout dispatch via IMPS/UPI to doctor's configured account
+ */
+router.post('/withdraw', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const doctorUserId = req.user!.id;
+    const amount = typeof req.body?.amount === 'number' ? req.body.amount : undefined;
+    const result = await doctorPayoutService.processWithdrawal(doctorUserId, amount);
+    res.status(200).json({
+      success: true,
+      message: 'Payout settlement initiated successfully',
+      data: result,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 /**
  * Helper to get all valid doctor IDs (both User.id and DoctorProfile.id)

@@ -18,8 +18,9 @@ import {
 import { api } from "@/lib/api";
 import { formatDateIST } from "@/lib/clinical-formatters";
 import { UPIPayCheckout } from "./UPIPayCheckout";
+import { ClinicalReceipt, ClinicalReceiptData } from "./ClinicalReceipt";
 
-export interface PaymentReceipt {
+export interface PaymentReceipt extends ClinicalReceiptData {
   transactionId: string;
   orderId: string;
   amount: number;
@@ -175,76 +176,16 @@ export function PaymentCheckoutModal({
         </div>
 
         {receipt ? (
-          /* ── SUCCESS RECEIPT VIEW ── */
-          <div className="p-6 space-y-5">
-            <div className="text-center space-y-2">
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 border border-emerald-200 dark:border-emerald-800">
-                <CheckCircle2 className="h-7 w-7" />
-              </div>
-              <h4 className="font-serif text-2xl text-[#0B1F33] dark:text-white">
-                Payment Successful
-              </h4>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Your consultation is confirmed and ready for video call.
-              </p>
-            </div>
-
-            <div className="rounded-2xl bg-[#F4F7F8] dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/[0.08] p-4 space-y-2.5 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Doctor</span>
-                <span className="font-semibold text-[#0B1F33] dark:text-white">{receipt.doctorName}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Schedule</span>
-                <span className="font-medium text-[#0B1F33] dark:text-white">
-                  {formatDateIST(receipt.date)} • {receipt.time} IST
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Payment Method</span>
-                <span className="font-medium text-[#0B1F33] dark:text-white">
-                  {receipt.method} ({receipt.methodDetail})
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Transaction ID</span>
-                <span className="font-mono text-[#006D77] dark:text-[#83C5BE] font-semibold">
-                  {receipt.transactionId}
-                </span>
-              </div>
-              <div className="flex justify-between pt-2 border-t border-slate-200/70 dark:border-white/[0.08] text-sm">
-                <span className="font-semibold text-[#0B1F33] dark:text-white">Amount Paid</span>
-                <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                  ₹{receipt.amount} INR
-                </span>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              <Link
-                href={`/consultation/${appointmentId}`}
-                onClick={onClose}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full bg-[#006D77] hover:bg-[#005860] text-xs font-medium text-white shadow-sm"
-              >
-                <Video className="h-4 w-4" />
-                <span>Join Video Room</span>
-              </Link>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full border border-slate-200 dark:border-white/[0.12] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.06] cursor-pointer"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                <span>Receipt</span>
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="inline-flex items-center justify-center h-10 px-4 rounded-full border border-slate-200 dark:border-white/[0.12] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.06] cursor-pointer"
-              >
-                Done
-              </button>
-            </div>
+          /* ── OFFICIAL CLINICAL INVOICE & RECEIPT VIEW ── */
+          <div className="p-6">
+            <ClinicalReceipt
+              receipt={{
+                ...receipt,
+                appointmentId,
+                doctorSpecialty: specialty || receipt.doctorSpecialty,
+              }}
+              onClose={onClose}
+            />
           </div>
         ) : (
           /* ── PAYMENT FORM VIEW ── */

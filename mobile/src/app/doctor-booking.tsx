@@ -1,15 +1,15 @@
-
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
   ScrollView,
-  Pressable,
   Modal,
   ActivityIndicator,
   Alert,
   TextInput,
   TouchableOpacity,
+  Image,
+  Linking,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import {
@@ -22,15 +22,14 @@ import {
   Smartphone,
   Landmark,
   ShieldCheck,
-  Calendar,
-  Clock,
-  ArrowRight,
   Lock,
-  FileText,
-  Check,
   Search,
   X,
   MapPin,
+  QrCode,
+  ExternalLink,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react-native';
 import { Card } from '../components/UI';
 import { Button } from '../components/Button';
@@ -50,26 +49,43 @@ interface BookingDoctor {
   fee: number;
   hospitalName?: string;
   clinicAddress?: string;
+  payoutUpiId?: string;
+  hasCustomQr?: boolean;
 }
 
-const ALL_TIME_SLOTS = [
-  '09:00 AM',
-  '10:00 AM',
-  '11:00 AM',
-  '12:00 PM',
-  '02:00 PM',
-  '03:30 PM',
-  '05:00 PM',
-  '06:30 PM',
-  '08:00 PM',
-];
+interface DayAvailability {
+  slots: string[];
+  allSlots: string[];
+  bookedSlots: string[];
+  slotDurationMinutes: number;
+  isBlockedOrClosed: boolean;
+  vacationMode: boolean;
+}
 
-const UPI_APPS = [
-  { label: 'Google Pay', handle: 'gpay@okaxis' },
-  { label: 'PhonePe', handle: 'phonepe@ybl' },
-  { label: 'Paytm', handle: 'paytm@paytm' },
-  { label: 'BHIM UPI', handle: 'bhim@upi' },
-];
+interface UPIQRPayload {
+  appointmentId: string;
+  orderId: string;
+  amount: number;
+  vpa: string;
+  doctorName: string;
+  doctorSpecialty: string;
+  hospitalName: string;
+  clinicAddress: string;
+  medicalLicenseNumber: string;
+  qrImage: string;
+  uploadedQrImage?: string | null;
+  uploadedQrLabel?: string;
+  hasUploadedQr: boolean;
+  upiUri: string;
+  intentLinks: {
+    generic: string;
+    phonepe: string;
+    gpay: string;
+    paytm: string;
+    bhim: string;
+  };
+  settlementType: 'DIRECT_DOCTOR_VPA' | 'DIRECT_DOCTOR_SCANNER' | 'DIRECT_BANK_SETTLEMENT';
+}
 
 const POPULAR_BANKS = [
   'HDFC Bank',
@@ -81,25 +97,6 @@ const POPULAR_BANKS = [
 ];
 
 type PaymentMethod = 'UPI' | 'CARD' | 'NETBANKING';
-
-function parseSlotToTodayMinutes(timeStr: string): number {
-  const match = timeStr.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
-  if (!match) return 0;
-  let hours = parseInt(match[1], 10);
-  const minutes = parseInt(match[2], 10);
-  const meridiem = match[3].toUpperCase();
-  if (meridiem === 'PM' && hours !== 12) hours += 12;
-  if (meridiem === 'AM' && hours === 12) hours = 0;
-  return hours * 60 + minutes;
-}
-
-function getCurrentISTMinutes(): number {
-  // Current time in IST (UTC + 5:30)
-  const now = new Date();
-  const utc = now.getTime() + now.getTimezoneOffset() * 60000;
-  const istDate = new Date(utc + 5.5 * 3600000);
-  return istDate.getHours() * 60 + istDate.getMinutes();
-}
 
 export default function DoctorBookingScreen() {
   const router = useRouter();
@@ -123,9 +120,22 @@ export default function DoctorBookingScreen() {
   const [consultationMode, setConsultationMode] = useState<'VIDEO' | 'IN_PERSON'>('VIDEO');
   const [patientNote, setPatientNote] = useState('');
 
-  // Payment states
+  // Live Doctor Schedule Slots
+  const [loadingSlots, setLoadingSlots] = useState(false);
+  const [dayAvailability, setDayAvailability] = useState<DayAvailability | null>(null);
+
+  // Created Appointment Cache (prevents 409 duplicate creation errors on retries)
+  const [pendingAppt, setPendingAppt] = useState<{
+    id: string;
+    key: string;
+  } | null>(null);
+
+  // Payment States
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
-  const [upiId, setUpiId] = useState('subham@okaxis');
+  const [qrDetails, setQrDetails] = useState<UPIQRPayload | null>(null);
+  const [loadingQr, setLoadingQr] = useState(false);
+  const [utrRef, setUtrRef] = useState('');
+  const [upiId, setUpiId] = useState('');
   const [cardNumber, setCardNumber] = useState('');
   const [cardHolder, setCardHolder] = useState(user?.name || '');
   const [cardExpiry, setCardExpiry] = useState('');
@@ -139,14 +149,14 @@ export default function DoctorBookingScreen() {
   const [doctorSearch, setDoctorSearch] = useState('');
   const [loadingDoctors, setLoadingDoctors] = useState(false);
 
-  // Generate 5 days starting from today in IST
+  // Generate 7 days starting from today in IST
   const upcomingDates = useMemo(() => {
     const days: Array<{ iso: string; dayLabel: string; numLabel: string; fullLabel: string; isToday: boolean }> = [];
     const now = new Date();
     const utc = now.getTime() + now.getTimezoneOffset() * 60000;
     const istNow = new Date(utc + 5.5 * 3600000);
 
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 7; i++) {
       const d = new Date(istNow);
       d.setDate(d.getDate() + i);
       const iso = d.toISOString().split('T')[0];
@@ -161,54 +171,43 @@ export default function DoctorBookingScreen() {
     return days;
   }, []);
 
-  // Filter valid slots: If Today, exclude time slots already passed in IST (+ 15 min buffer)
-  const availableSlots = useMemo(() => {
-    const isToday = upcomingDates[selectedDateIdx]?.isToday;
-    if (!isToday) {
-      return ALL_TIME_SLOTS;
-    }
-    const currentMin = getCurrentISTMinutes() + 15;
-    const valid = ALL_TIME_SLOTS.filter((slot) => parseSlotToTodayMinutes(slot) > currentMin);
-    return valid.length > 0 ? valid : [];
-  }, [selectedDateIdx, upcomingDates]);
+  const filteredDoctorList = useMemo(() => {
+    const q = doctorSearch.trim().toLowerCase();
+    if (!q) return doctorList;
+    return doctorList.filter(
+      (d) =>
+        d.name.toLowerCase().includes(q) ||
+        d.specialty.toLowerCase().includes(q) ||
+        (d.hospitalName || '').toLowerCase().includes(q) ||
+        (d.clinicAddress || '').toLowerCase().includes(q)
+    );
+  }, [doctorList, doctorSearch]);
 
-  // Auto-switch to tomorrow if today has no remaining slots
+  // Reset cached pending appointment/QR if slot changes
   useEffect(() => {
-    if (upcomingDates[0]?.isToday) {
-      const currentMin = getCurrentISTMinutes() + 15;
-      const validToday = ALL_TIME_SLOTS.filter((slot) => parseSlotToTodayMinutes(slot) > currentMin);
-      if (validToday.length === 0 && selectedDateIdx === 0) {
-        setSelectedDateIdx(1); // Default to tomorrow
-      }
+    const chosenDate = upcomingDates[selectedDateIdx]?.iso || '';
+    const currentKey = `${selectedDoctor?.id || ''}|${chosenDate}|${selectedTime || ''}|${consultationMode}`;
+    if (pendingAppt && pendingAppt.key !== currentKey) {
+      setPendingAppt(null);
+      setQrDetails(null);
     }
-  }, [upcomingDates, selectedDateIdx]);
+  }, [selectedDoctor?.id, selectedDateIdx, selectedTime, consultationMode, upcomingDates, pendingAppt]);
 
-  // Keep selectedTime pointing to a valid slot
-  useEffect(() => {
-    if (availableSlots.length > 0) {
-      if (!selectedTime || !availableSlots.includes(selectedTime)) {
-        setSelectedTime(availableSlots[0]);
-      }
-    } else {
-      setSelectedTime(null);
-    }
-  }, [availableSlots, selectedTime]);
-
-  // Auto-select doctor from URL params if provided
+  // Fetch doctor from URL params if provided
   useEffect(() => {
     if (params.doctorId && params.name) {
       setSelectedDoctor({
         id: params.doctorId,
-        name: params.name,
+        name: params.name.startsWith('Dr.') ? params.name : `Dr. ${params.name}`,
         specialty: params.specialty || 'General Practice',
         fee: params.fee ? parseInt(params.fee, 10) : 500,
-        rating: params.rating ? parseFloat(params.rating) : 4.9,
+        rating: params.rating ? parseFloat(params.rating) : 0,
         reviews: params.reviewCount ? parseInt(params.reviewCount, 10) : 0,
-        hospitalName: params.hospitalName || 'Apollo City Hospital & OPD Wing',
-        clinicAddress: params.clinicAddress || 'OPD Block B, Counter 2 · Sector 14',
+        hospitalName: params.hospitalName || 'CuraLink Clinic Partner',
+        clinicAddress: params.clinicAddress || 'Online Video / Partner Clinic',
       });
     }
-  }, [params.doctorId, params.name, params.specialty, params.fee, params.rating, params.reviewCount, params.hospitalName, params.clinicAddress]);
+  }, [params]);
 
   useEffect(() => {
     async function fetchVerifiedDoctors() {
@@ -222,11 +221,13 @@ export default function DoctorBookingScreen() {
               id: d.id || d.userId,
               name: rawName.startsWith('Dr.') ? rawName : `Dr. ${rawName}`,
               specialty: d.specialization || d.specialty || 'General Practice',
-              rating: typeof d.rating === 'number' && d.rating > 0 ? d.rating : 4.9,
+              rating: typeof d.rating === 'number' && d.rating > 0 ? d.rating : 0,
               reviews: typeof d.reviewCount === 'number' ? d.reviewCount : 0,
               fee: d.consultationFee || 500,
-              hospitalName: d.hospitalName || d.hospital || (d.city ? `City Multi-Specialty Hospital, ${d.city}` : 'Apollo City Hospital & OPD Wing'),
-              clinicAddress: d.clinicAddress || (d.city ? `OPD Block B, Sector 14, ${d.city}` : 'OPD Block B, Counter 2 · Sector 14'),
+              hospitalName: d.hospitalName || d.hospital || (d.city ? `Partner Clinic, ${d.city}` : 'CuraLink Clinic Partner'),
+              clinicAddress: d.clinicAddress || (d.city ? `${d.city}` : 'Online Telehealth'),
+              payoutUpiId: d.payoutUpiId,
+              hasCustomQr: Boolean(d.hasCustomQr),
             };
           });
           setDoctorList(mapped);
@@ -241,44 +242,57 @@ export default function DoctorBookingScreen() {
     fetchVerifiedDoctors();
   }, []);
 
-  const handleBookAndPay = async () => {
+  // Fetch live schedule slots configured by the selected doctor for selectedDate
+  const loadDateAvailability = useCallback(async () => {
+    const docId = selectedDoctor?.id;
+    const dateIso = upcomingDates[selectedDateIdx]?.iso;
+    if (!docId || !dateIso) return;
+
+    setLoadingSlots(true);
+    try {
+      const res = await api.get<DayAvailability>(
+        `/doctors/${docId}/availability?date=${encodeURIComponent(dateIso)}&timezone=Asia/Kolkata`
+      );
+      if (res?.success && res.data) {
+        const d = res.data;
+        const slots = Array.isArray(d.slots) ? d.slots : [];
+        setDayAvailability({
+          slots,
+          allSlots: Array.isArray(d.allSlots) ? d.allSlots : slots,
+          bookedSlots: Array.isArray(d.bookedSlots) ? d.bookedSlots : [],
+          slotDurationMinutes: d.slotDurationMinutes || 30,
+          isBlockedOrClosed: Boolean(d.isBlockedOrClosed),
+          vacationMode: Boolean(d.vacationMode),
+        });
+        setSelectedTime((prev) => (prev && slots.includes(prev) ? prev : slots[0] || null));
+      } else {
+        setDayAvailability(null);
+      }
+    } catch {
+      setDayAvailability(null);
+    } finally {
+      setLoadingSlots(false);
+    }
+  }, [selectedDoctor?.id, selectedDateIdx, upcomingDates]);
+
+  useEffect(() => {
+    loadDateAvailability();
+  }, [loadDateAvailability]);
+
+  // Create or reuse pending appointment cleanly (eliminating duplicate collision errors)
+  const ensureAppointmentCreated = async (): Promise<string> => {
     if (!selectedDoctor || !selectedTime) {
-      Alert.alert('Select a Slot', 'Please choose an available appointment date and time slot.');
-      return;
+      throw new Error('Please choose an available consultation date and time slot.');
     }
 
-    // Validate payment inputs
-    if (paymentMethod === 'UPI' && !/^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/.test(upiId.trim())) {
-      Alert.alert('Invalid UPI ID', 'Please enter a valid UPI ID (e.g., yourname@okaxis or 9876543210@ybl).');
-      return;
-    }
+    const chosenDate = upcomingDates[selectedDateIdx]?.iso || new Date().toISOString().split('T')[0];
+    const currentKey = `${selectedDoctor.id}|${chosenDate}|${selectedTime}|${consultationMode}`;
 
-    if (paymentMethod === 'CARD') {
-      const cleanCard = cardNumber.replace(/\D/g, '');
-      if (cleanCard.length < 12) {
-        Alert.alert('Invalid Card', 'Please enter a valid card number.');
-        return;
-      }
-      if (!cardHolder.trim()) {
-        Alert.alert('Cardholder Name', 'Please enter the name on your card.');
-        return;
-      }
-      if (!/^\d{2}\/\d{2}$/.test(cardExpiry)) {
-        Alert.alert('Invalid Expiry', 'Enter card expiry in MM/YY format.');
-        return;
-      }
-      if (cardCvv.replace(/\D/g, '').length < 3) {
-        Alert.alert('Invalid CVV', 'Enter the 3-digit security code (CVV).');
-        return;
-      }
+    if (pendingAppt && pendingAppt.key === currentKey) {
+      return pendingAppt.id;
     }
-
-    setIsBooking(true);
 
     try {
-      const chosenDate = upcomingDates[selectedDateIdx]?.iso || new Date().toISOString().split('T')[0];
-
-      // 1. Create appointment in PostgreSQL
       const bookRes = await api.post<any>('/appointments/book', {
         doctorId: selectedDoctor.id,
         date: chosenDate,
@@ -287,48 +301,163 @@ export default function DoctorBookingScreen() {
         type: consultationMode === 'VIDEO' ? 'VIDEO' : 'IN_PERSON',
       });
 
-      if (!bookRes.success) {
-        throw new Error(bookRes.message || 'Failed to schedule appointment');
-      }
-
       const appointmentId = bookRes.data?.id || bookRes.data?.appointment?.id;
-      if (!appointmentId) {
-        throw new Error('Appointment created, but ID was not returned.');
+      if (!bookRes.success || !appointmentId) {
+        throw new Error(bookRes.message || 'Failed to reserve appointment slot.');
       }
+      setPendingAppt({ id: appointmentId, key: currentKey });
+      return appointmentId;
+    } catch (err: any) {
+      // Handle 409 / duplicate collision gracefully: reuse existing PENDING unpaid slot if same patient/time
+      const msg = String(err?.message || '');
+      if (msg.toLowerCase().includes('already') || msg.toLowerCase().includes('scheduled')) {
+        const myAppts = await api.get<any[]>('/appointments/my-appointments').catch(() => null);
+        if (Array.isArray(myAppts?.data)) {
+          const match = myAppts.data.find((a: any) => {
+            const aDate = typeof a.date === 'string' ? a.date.split('T')[0] : '';
+            return (
+              a.status === 'PENDING' &&
+              a.time === selectedTime &&
+              aDate === chosenDate &&
+              (a.doctorId === selectedDoctor.id || a.doctor?.id === selectedDoctor.id || a.doctor?.userId === selectedDoctor.id)
+            );
+          });
+          if (match?.id) {
+            setPendingAppt({ id: match.id, key: currentKey });
+            return match.id;
+          }
+        }
+      }
+      throw err;
+    }
+  };
 
-      // 2. Real Payment Checkout
-      const payPayload: any = {
-        appointmentId,
-        method: paymentMethod,
-      };
-      if (paymentMethod === 'UPI') payPayload.upiId = upiId.trim();
-      if (paymentMethod === 'CARD') payPayload.cardLast4 = cardNumber.replace(/\D/g, '').slice(-4) || '4242';
-      if (paymentMethod === 'NETBANKING') payPayload.bankName = selectedBank;
-
-      const payRes = await api.post<any>('/payments/checkout', payPayload);
-      const receipt = payRes?.data?.receipt || payRes?.data?.payment;
-
-      const isOffline = consultationMode === 'IN_PERSON';
-      setReceiptData({
-        receiptId: receipt?.receiptId || receipt?.id || `RCPT-${Date.now().toString().slice(-6)}`,
-        appointmentId,
-        doctorName: selectedDoctor.name,
-        specialty: selectedDoctor.specialty,
-        amount: selectedDoctor.fee,
-        method: paymentMethod,
-        date: chosenDate,
-        time: selectedTime,
-        mode: consultationMode,
-        hospitalName: selectedDoctor.hospitalName || 'Apollo Multi-Speciality Hospital',
-        clinicAddress: selectedDoctor.clinicAddress || 'Hospital OPD Block, Ground Floor',
-        opdToken: isOffline ? `OPD-${appointmentId.slice(-4).toUpperCase()}` : undefined,
+  // Load Dynamic UPI QR or Doctor's Uploaded Scanner QR
+  const handleLoadUpiQr = async () => {
+    setLoadingQr(true);
+    try {
+      const apptId = await ensureAppointmentCreated();
+      const res = await api.post<UPIQRPayload>('/payments/upipay/create-qr', {
+        appointmentId: apptId,
       });
+      if (!res?.success || !res.data) {
+        throw new Error(res?.message || 'Could not load payment QR scanner.');
+      }
+      setQrDetails(res.data);
+    } catch (err: any) {
+      Alert.alert('QR Payment Error', err?.message || 'Unable to generate payment QR.');
+    } finally {
+      setLoadingQr(false);
+    }
+  };
+
+  const handleOpenUpiApp = async (uri: string, appLabel: string) => {
+    if (!uri) return;
+    try {
+      const canOpen = await Linking.canOpenURL(uri);
+      if (canOpen) {
+        await Linking.openURL(uri);
+      } else {
+        Alert.alert(
+          `${appLabel} Not Installed`,
+          `Scan the QR code directly or use any installed UPI app on your phone to pay.`
+        );
+      }
+    } catch {
+      Alert.alert('UPI Launch', 'Please scan the QR image or enter your UTR reference after paying.');
+    }
+  };
+
+  const handleBookAndPay = async () => {
+    if (!selectedDoctor || !selectedTime) {
+      Alert.alert('Select a Slot', 'Please choose an available appointment date and time slot.');
+      return;
+    }
+
+    const chosenDate = upcomingDates[selectedDateIdx]?.iso || new Date().toISOString().split('T')[0];
+
+    if (paymentMethod === 'UPI') {
+      if (!qrDetails) {
+        await handleLoadUpiQr();
+        return;
+      }
+      if (!utrRef.trim() && !upiId.trim()) {
+        Alert.alert(
+          'Enter UPI Transaction Reference',
+          'After scanning the QR or paying via UPI app, enter the 12-digit UTR / Reference number (or your paying UPI ID) to confirm.'
+        );
+        return;
+      }
+    }
+
+    if (paymentMethod === 'CARD') {
+      const cleanCard = cardNumber.replace(/\D/g, '');
+      if (cleanCard.length < 12 || !cardHolder.trim() || !/^\d{2}\/\d{2}$/.test(cardExpiry) || cardCvv.length < 3) {
+        Alert.alert('Invalid Card Details', 'Please verify your card number, holder name, MM/YY expiry, and CVV.');
+        return;
+      }
+    }
+
+    setIsBooking(true);
+    try {
+      const appointmentId = await ensureAppointmentCreated();
+
+      if (paymentMethod === 'UPI') {
+        const verifyRes = await api.post<any>('/payments/upipay/verify', {
+          appointmentId,
+          utr: utrRef.trim() || undefined,
+          upiId: upiId.trim() || undefined,
+        });
+        if (!verifyRes.success) throw new Error(verifyRes.message || 'UPI payment verification failed.');
+        const receipt = verifyRes.data?.receipt || {};
+        setReceiptData({
+          receiptId: receipt.receiptNumber || receipt.transactionId || `CL-${appointmentId.slice(-6).toUpperCase()}`,
+          transactionId: receipt.transactionId || utrRef.trim(),
+          appointmentId,
+          doctorName: receipt.doctorName || qrDetails?.doctorName || selectedDoctor.name,
+          specialty: receipt.doctorSpecialty || selectedDoctor.specialty,
+          amount: receipt.amount || selectedDoctor.fee,
+          method: 'UPI / Scanner',
+          date: chosenDate,
+          time: selectedTime,
+          mode: consultationMode,
+          hospitalName: receipt.hospitalName || qrDetails?.hospitalName || selectedDoctor.hospitalName,
+          clinicAddress: receipt.clinicAddress || qrDetails?.clinicAddress || selectedDoctor.clinicAddress,
+          settlementType: qrDetails?.settlementType,
+          opdToken: consultationMode === 'IN_PERSON' ? `OPD-${appointmentId.slice(-4).toUpperCase()}` : undefined,
+        });
+      } else {
+        const payPayload: Record<string, unknown> = {
+          appointmentId,
+          method: paymentMethod,
+        };
+        if (paymentMethod === 'CARD') payPayload.cardLast4 = cardNumber.replace(/\D/g, '').slice(-4) || '4242';
+        if (paymentMethod === 'NETBANKING') payPayload.bankName = selectedBank;
+
+        const payRes = await api.post<any>('/payments/checkout', payPayload);
+        if (!payRes.success) throw new Error(payRes.message || 'Payment checkout failed.');
+        const receipt = payRes?.data?.receipt || payRes?.data?.payment;
+        setReceiptData({
+          receiptId: receipt?.receiptId || receipt?.id || `RCPT-${Date.now().toString().slice(-6)}`,
+          appointmentId,
+          doctorName: selectedDoctor.name,
+          specialty: selectedDoctor.specialty,
+          amount: selectedDoctor.fee,
+          method: paymentMethod,
+          date: chosenDate,
+          time: selectedTime,
+          mode: consultationMode,
+          hospitalName: selectedDoctor.hospitalName || 'CuraLink Partner Hospital',
+          clinicAddress: selectedDoctor.clinicAddress || 'Hospital OPD Block',
+          opdToken: consultationMode === 'IN_PERSON' ? `OPD-${appointmentId.slice(-4).toUpperCase()}` : undefined,
+        });
+      }
 
       setShowConfirmModal(true);
     } catch (err: any) {
       Alert.alert(
-        'Booking Notice',
-        err?.message || 'Could not complete checkout. Please choose another slot or retry.'
+        'Booking / Payment Notice',
+        err?.message || 'Could not complete checkout. Please check slot availability or retry.'
       );
     } finally {
       setIsBooking(false);
@@ -343,19 +472,20 @@ export default function DoctorBookingScreen() {
   if (selectedDoctor) {
     const initial = selectedDoctor.name.replace(/^Dr\.?\s*/i, '').charAt(0).toUpperCase();
     const chosenDateObj = upcomingDates[selectedDateIdx];
+    const openSlots = dayAvailability?.slots || [];
 
     return (
       <View className="flex-1 bg-[#F6F8F9] dark:bg-[#071320]">
         <ScreenHeader
           title="Book Consultation & Pay"
-          subtitle="Instant 2-minute HD Video Connect"
+          subtitle="Real-time doctor schedule & direct UPI/QR settlement"
           onBack={() => (params.doctorId ? router.back() : setSelectedDoctor(null))}
         />
 
         <ScrollView
           contentContainerStyle={{
             padding: 20,
-            paddingBottom: Math.max(insets.bottom + 30, 48),
+            paddingBottom: Math.max(insets.bottom + 36, 52),
             gap: 18,
           }}
           keyboardShouldPersistTaps="handled"
@@ -380,7 +510,7 @@ export default function DoctorBookingScreen() {
                 <View className="mt-1 flex-row items-center gap-1">
                   <Star size={13} color="#F59E0B" fill="#F59E0B" />
                   <Text className="font-inter-bold text-xs text-[#0B1F33] dark:text-white">
-                    {selectedDoctor.rating.toFixed(1)}
+                    {selectedDoctor.rating > 0 ? selectedDoctor.rating.toFixed(1) : 'New'}
                   </Text>
                   <Text className="font-inter text-xs text-slate-400">
                     ({selectedDoctor.reviews} verified reviews)
@@ -391,11 +521,13 @@ export default function DoctorBookingScreen() {
           </MotionView>
 
           {/* 1. Consultation Mode */}
-          <MotionView delay={70} className="space-y-2">
-            <Text className="font-inter-bold text-sm text-[#0B1F33] dark:text-white">1. Select Consultation Type</Text>
+          <MotionView delay={60} className="space-y-2">
+            <Text className="font-inter-bold text-sm text-[#0B1F33] dark:text-white">
+              1. Select Consultation Type
+            </Text>
             <View className="flex-row gap-3">
               {[
-                { id: 'VIDEO', label: 'HD Video Call', icon: Video, desc: 'Instant Rx via app' },
+                { id: 'VIDEO', label: 'HD Video Call', icon: Video, desc: 'Direct WebRTC link' },
                 { id: 'IN_PERSON', label: 'Clinic Visit', icon: Building2, desc: 'At doctor clinic' },
               ].map((m) => {
                 const active = consultationMode === m.id;
@@ -403,16 +535,18 @@ export default function DoctorBookingScreen() {
                 return (
                   <View key={m.id} className="flex-1">
                     <MotionPressable
-                      onPress={() => setConsultationMode(m.id as any)}
-                      className={`items-center rounded-2xl border p-3.5 ${active
+                      onPress={() => setConsultationMode(m.id as 'VIDEO' | 'IN_PERSON')}
+                      className={`items-center rounded-2xl border p-3.5 ${
+                        active
                           ? 'border-[#006D77] bg-[#EAF4F5] dark:bg-[#112A44] dark:border-[#83C5BE]'
                           : 'border-[#E2E8F0] dark:border-[#163656] bg-white dark:bg-[#0B1F33]'
-                        }`}
+                      }`}
                     >
                       <Icon size={20} color={active ? (isDark ? '#83C5BE' : '#006D77') : '#64748B'} />
                       <Text
-                        className={`font-inter-bold text-xs mt-1.5 ${active ? 'text-[#006D77] dark:text-[#83C5BE]' : 'text-[#0B1F33] dark:text-slate-200'
-                          }`}
+                        className={`font-inter-bold text-xs mt-1.5 ${
+                          active ? 'text-[#006D77] dark:text-[#83C5BE]' : 'text-[#0B1F33] dark:text-slate-200'
+                        }`}
                       >
                         {m.label}
                       </Text>
@@ -425,9 +559,11 @@ export default function DoctorBookingScreen() {
           </MotionView>
 
           {/* 2. Choose Date */}
-          <MotionView delay={110} className="space-y-2">
+          <MotionView delay={90} className="space-y-2">
             <View className="flex-row items-center justify-between">
-              <Text className="font-inter-bold text-sm text-[#0B1F33] dark:text-white">2. Select Consultation Date</Text>
+              <Text className="font-inter-bold text-sm text-[#0B1F33] dark:text-white">
+                2. Select Consultation Date
+              </Text>
               <Text className="font-inter text-xs text-[#006D77] dark:text-[#83C5BE]">IST Timezone</Text>
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
@@ -437,18 +573,16 @@ export default function DoctorBookingScreen() {
                   <MotionPressable
                     key={d.iso}
                     onPress={() => setSelectedDateIdx(i)}
-                    className={`w-24 items-center rounded-2xl border px-3 py-3 ${active
+                    className={`w-24 items-center rounded-2xl border px-3 py-3 ${
+                      active
                         ? 'border-[#006D77] bg-[#006D77]'
                         : 'border-[#E2E8F0] dark:border-[#163656] bg-white dark:bg-[#0B1F33]'
-                      }`}
+                    }`}
                   >
                     <Text className={`font-inter-medium text-[11px] ${active ? 'text-[#83C5BE]' : 'text-slate-400'}`}>
                       {d.dayLabel}
                     </Text>
-                    <Text
-                      className={`font-inter-bold text-sm mt-0.5 ${active ? 'text-white' : 'text-[#0B1F33] dark:text-white'
-                        }`}
-                    >
+                    <Text className={`font-inter-bold text-sm mt-0.5 ${active ? 'text-white' : 'text-[#0B1F33] dark:text-white'}`}>
                       {d.numLabel}
                     </Text>
                   </MotionPressable>
@@ -457,33 +591,56 @@ export default function DoctorBookingScreen() {
             </ScrollView>
           </MotionView>
 
-          {/* 3. Choose Time Slot (Filtered for today) */}
-          <MotionView delay={150} className="space-y-2">
-            <Text className="font-inter-bold text-sm text-[#0B1F33] dark:text-white">
-              3. Available Time Slot ({chosenDateObj?.dayLabel})
-            </Text>
-            {availableSlots.length === 0 ? (
+          {/* 3. Doctor-Controlled Real Time Slots */}
+          <MotionView delay={120} className="space-y-2">
+            <View className="flex-row items-center justify-between">
+              <Text className="font-inter-bold text-sm text-[#0B1F33] dark:text-white">
+                3. Available Time Slot ({chosenDateObj?.dayLabel})
+              </Text>
+              {dayAvailability && (
+                <Text className="font-inter text-[11px] text-slate-400">
+                  {dayAvailability.slotDurationMinutes}-min slots
+                </Text>
+              )}
+            </View>
+
+            {loadingSlots ? (
+              <Card className="p-4 flex-row items-center justify-center gap-2 border border-[#E2E8F0] dark:border-[#163656]">
+                <ActivityIndicator size="small" color="#006D77" />
+                <Text className="font-inter text-xs text-slate-500">Checking doctor&apos;s live availability...</Text>
+              </Card>
+            ) : dayAvailability?.vacationMode || dayAvailability?.isBlockedOrClosed ? (
               <Card className="p-4 items-center border border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/20">
-                <Text className="font-inter text-xs text-amber-800 dark:text-amber-300">
-                  No more slots left for today. Please select tomorrow or another upcoming date above.
+                <Text className="font-inter-semibold text-xs text-amber-800 dark:text-amber-300 text-center">
+                  {dayAvailability.vacationMode
+                    ? `${selectedDoctor.name} is temporarily on vacation and not accepting new slots right now.`
+                    : `No clinic hours configured or date marked closed on ${chosenDateObj?.numLabel}. Please choose another date.`}
+                </Text>
+              </Card>
+            ) : openSlots.length === 0 ? (
+              <Card className="p-4 items-center border border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/20">
+                <Text className="font-inter text-xs text-amber-800 dark:text-amber-300 text-center">
+                  All slots on {chosenDateObj?.numLabel} are filled or elapsed. Please select another date above.
                 </Text>
               </Card>
             ) : (
               <View className="flex-row flex-wrap gap-2.5">
-                {availableSlots.map((time) => {
+                {openSlots.map((time) => {
                   const active = selectedTime === time;
                   return (
                     <MotionPressable
                       key={time}
                       onPress={() => setSelectedTime(time)}
-                      className={`rounded-full border px-4 py-2.5 ${active
+                      className={`rounded-full border px-4 py-2.5 ${
+                        active
                           ? 'border-[#006D77] bg-[#006D77]'
                           : 'border-[#E2E8F0] dark:border-[#163656] bg-white dark:bg-[#0B1F33]'
-                        }`}
+                      }`}
                     >
                       <Text
-                        className={`font-inter-semibold text-xs ${active ? 'text-white' : 'text-[#0B1F33] dark:text-slate-200'
-                          }`}
+                        className={`font-inter-semibold text-xs ${
+                          active ? 'text-white' : 'text-[#0B1F33] dark:text-slate-200'
+                        }`}
                       >
                         {time}
                       </Text>
@@ -494,16 +651,16 @@ export default function DoctorBookingScreen() {
             )}
           </MotionView>
 
-          {/* Patient Note */}
-          <MotionView delay={180} className="space-y-1.5">
+          {/* 4. Pre-Visit Symptom Note */}
+          <MotionView delay={150} className="space-y-1.5">
             <Text className="font-inter-bold text-sm text-[#0B1F33] dark:text-white">
-              4. Symptoms or Reason for Visit (Optional)
+              4. Pre-Visit Symptom Intake Note (Sent to Doctor)
             </Text>
             <View className="rounded-2xl border border-[#E2E8F0] dark:border-[#163656] bg-white dark:bg-[#0B1F33] p-3">
               <TextInput
                 value={patientNote}
                 onChangeText={setPatientNote}
-                placeholder="e.g., Fever for 2 days, mild cough, body ache..."
+                placeholder="e.g., Fever 101°F for 2 days, persistent dry cough, BP history..."
                 placeholderTextColor="#94A3B8"
                 className="font-inter text-xs text-[#0B1F33] dark:text-white"
                 multiline
@@ -512,19 +669,23 @@ export default function DoctorBookingScreen() {
             </View>
           </MotionView>
 
-          {/* 5. Payment Method & Details */}
-          <MotionView delay={220} className="space-y-3">
+          {/* 5. Real Payment Method (Doctor QR Scanner / UPI / Card / NetBanking) */}
+          <MotionView delay={180} className="space-y-3">
             <View className="flex-row items-center justify-between">
-              <Text className="font-inter-bold text-sm text-[#0B1F33] dark:text-white">5. Secure Payment Method</Text>
+              <Text className="font-inter-bold text-sm text-[#0B1F33] dark:text-white">
+                5. Secure Direct Settlement
+              </Text>
               <View className="flex-row items-center gap-1">
                 <Lock size={12} color="#10B981" />
-                <Text className="font-inter text-[11px] text-emerald-600 dark:text-emerald-400">256-bit Encrypted</Text>
+                <Text className="font-inter text-[11px] text-emerald-600 dark:text-emerald-400">
+                  0% Platform Commission
+                </Text>
               </View>
             </View>
 
             <View className="flex-row gap-2.5">
               {[
-                { id: 'UPI', label: 'UPI (Instant)', icon: Smartphone },
+                { id: 'UPI', label: 'UPI / QR Scan', icon: QrCode },
                 { id: 'CARD', label: 'Debit / Card', icon: CreditCard },
                 { id: 'NETBANKING', label: 'Net Banking', icon: Landmark },
               ].map((pm) => {
@@ -534,15 +695,17 @@ export default function DoctorBookingScreen() {
                   <View key={pm.id} className="flex-1">
                     <MotionPressable
                       onPress={() => setPaymentMethod(pm.id as PaymentMethod)}
-                      className={`items-center justify-center gap-1.5 rounded-2xl border py-3 px-2 ${active
+                      className={`items-center justify-center gap-1.5 rounded-2xl border py-3 px-2 ${
+                        active
                           ? 'border-[#006D77] bg-[#EAF4F5] dark:bg-[#112A44] dark:border-[#83C5BE]'
                           : 'border-[#E2E8F0] dark:border-[#163656] bg-white dark:bg-[#0B1F33]'
-                        }`}
+                      }`}
                     >
                       <Icon size={18} color={active ? (isDark ? '#83C5BE' : '#006D77') : '#64748B'} />
                       <Text
-                        className={`font-inter-semibold text-xs ${active ? 'text-[#006D77] dark:text-[#83C5BE]' : 'text-slate-600 dark:text-slate-300'
-                          }`}
+                        className={`font-inter-semibold text-xs ${
+                          active ? 'text-[#006D77] dark:text-[#83C5BE]' : 'text-slate-600 dark:text-slate-300'
+                        }`}
                       >
                         {pm.label}
                       </Text>
@@ -552,94 +715,150 @@ export default function DoctorBookingScreen() {
               })}
             </View>
 
-            {/* UPI Option Sub-view */}
+            {/* UPI / Doctor QR Scanner Sub-view */}
             {paymentMethod === 'UPI' && (
               <Card className="p-4 space-y-3 border border-[#E2E8F0] dark:border-[#163656]">
-                <Text className="font-inter-semibold text-xs text-slate-500 dark:text-slate-400">
-                  Select your UPI App or enter VPA ID:
-                </Text>
-                <View className="flex-row flex-wrap gap-2">
-                  {UPI_APPS.map((app) => (
+                {!qrDetails ? (
+                  <View className="items-center py-3 space-y-3">
+                    <QrCode size={36} color={isDark ? '#83C5BE' : '#006D77'} />
+                    <Text className="font-inter text-xs text-slate-600 dark:text-slate-300 text-center">
+                      Load {selectedDoctor.name}&apos;s verified Payment QR Scanner or dynamic UPI link to complete payment directly.
+                    </Text>
                     <TouchableOpacity
-                      key={app.label}
-                      onPress={() => setUpiId(app.handle)}
-                      className={`rounded-full px-3 py-1.5 border ${upiId === app.handle
-                          ? 'bg-[#006D77] border-[#006D77]'
-                          : 'bg-[#F4F7F8] dark:bg-[#071320] border-[#E2E8F0] dark:border-[#163656]'
-                        }`}
+                      onPress={handleLoadUpiQr}
+                      disabled={loadingQr || !selectedTime}
+                      className="px-4 py-2.5 rounded-xl bg-[#006D77] flex-row items-center gap-2 disabled:opacity-50"
                     >
-                      <Text
-                        className={`font-inter-semibold text-xs ${upiId === app.handle ? 'text-white' : 'text-[#0B1F33] dark:text-slate-200'
-                          }`}
-                      >
-                        {app.label}
-                      </Text>
+                      {loadingQr ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <>
+                          <QrCode size={15} color="#FFFFFF" />
+                          <Text className="font-inter-bold text-xs text-white">
+                            Show Doctor QR &amp; Pay ₹{selectedDoctor.fee}
+                          </Text>
+                        </>
+                      )}
                     </TouchableOpacity>
-                  ))}
-                </View>
-                <View className="rounded-xl border border-[#DCE5E9] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#071320] px-3 py-2.5">
-                  <TextInput
-                    value={upiId}
-                    onChangeText={setUpiId}
-                    placeholder="Enter UPI ID (e.g. yourname@okaxis)"
-                    placeholderTextColor="#94A3B8"
-                    autoCapitalize="none"
-                    className="font-inter text-xs text-[#0B1F33] dark:text-white"
-                  />
-                </View>
+                  </View>
+                ) : (
+                  <View className="space-y-3">
+                    <View className="flex-row items-center justify-between">
+                      <Text className="font-inter-bold text-xs text-[#006D77] dark:text-[#83C5BE]">
+                        {qrDetails.settlementType === 'DIRECT_DOCTOR_SCANNER'
+                          ? qrDetails.uploadedQrLabel || 'Clinic Payment Scanner QR'
+                          : qrDetails.settlementType === 'DIRECT_DOCTOR_VPA'
+                          ? `Direct Doctor UPI (${qrDetails.vpa})`
+                          : 'Verified UPI Settlement'}
+                      </Text>
+                      <TouchableOpacity onPress={handleLoadUpiQr}>
+                        <RefreshCw size={14} color="#64748B" />
+                      </TouchableOpacity>
+                    </View>
+
+                    <View className="items-center bg-white p-3 rounded-2xl border border-slate-200">
+                      <Image
+                        source={{ uri: qrDetails.qrImage }}
+                        className="w-48 h-48"
+                        resizeMode="contain"
+                      />
+                      <Text className="font-inter-semibold text-[11px] text-slate-600 mt-2">
+                        Pay ₹{qrDetails.amount} · Order #{qrDetails.orderId}
+                      </Text>
+                    </View>
+
+                    {/* Direct Mobile UPI App Intents (when VPA intent URI exists) */}
+                    {Boolean(qrDetails.upiUri) && (
+                      <View className="space-y-1.5">
+                        <Text className="font-inter-semibold text-[11px] text-slate-500 dark:text-slate-400">
+                          Or tap to pay directly with your UPI app:
+                        </Text>
+                        <View className="flex-row flex-wrap gap-2">
+                          {[
+                            { label: 'GPay', uri: qrDetails.intentLinks.gpay },
+                            { label: 'PhonePe', uri: qrDetails.intentLinks.phonepe },
+                            { label: 'Paytm', uri: qrDetails.intentLinks.paytm },
+                            { label: 'Any UPI App', uri: qrDetails.intentLinks.generic },
+                          ].map((app) => (
+                            <TouchableOpacity
+                              key={app.label}
+                              onPress={() => handleOpenUpiApp(app.uri, app.label)}
+                              className="flex-row items-center gap-1 rounded-full px-3 py-1.5 border border-[#006D77]/30 bg-[#EAF4F5] dark:bg-[#112A44]"
+                            >
+                              <ExternalLink size={11} color="#006D77" />
+                              <Text className="font-inter-bold text-xs text-[#006D77] dark:text-[#83C5BE]">
+                                {app.label}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      </View>
+                    )}
+
+                    <View className="space-y-2 pt-1">
+                      <TextInput
+                        value={utrRef}
+                        onChangeText={setUtrRef}
+                        placeholder="Enter 12-digit UTR / UPI Transaction Ref No."
+                        placeholderTextColor="#94A3B8"
+                        className="rounded-xl border border-[#DCE5E9] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#071320] px-3 py-2.5 font-inter text-xs text-[#0B1F33] dark:text-white"
+                      />
+                      <TextInput
+                        value={upiId}
+                        onChangeText={setUpiId}
+                        placeholder="Your paying UPI ID (optional, e.g. name@okaxis)"
+                        placeholderTextColor="#94A3B8"
+                        autoCapitalize="none"
+                        className="rounded-xl border border-[#DCE5E9] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#071320] px-3 py-2.5 font-inter text-xs text-[#0B1F33] dark:text-white"
+                      />
+                    </View>
+                  </View>
+                )}
               </Card>
             )}
 
             {/* Card Option Sub-view */}
             {paymentMethod === 'CARD' && (
               <Card className="p-4 space-y-3 border border-[#E2E8F0] dark:border-[#163656]">
-                <View className="rounded-xl border border-[#DCE5E9] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#071320] px-3 py-2.5">
+                <TextInput
+                  value={cardNumber}
+                  onChangeText={(t) => setCardNumber(t.replace(/[^0-9]/g, '').slice(0, 16))}
+                  placeholder="Card Number (16 Digits)"
+                  placeholderTextColor="#94A3B8"
+                  keyboardType="numeric"
+                  className="rounded-xl border border-[#DCE5E9] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#071320] px-3 py-2.5 font-inter text-xs text-[#0B1F33] dark:text-white"
+                />
+                <TextInput
+                  value={cardHolder}
+                  onChangeText={setCardHolder}
+                  placeholder="Cardholder Full Name"
+                  placeholderTextColor="#94A3B8"
+                  className="rounded-xl border border-[#DCE5E9] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#071320] px-3 py-2.5 font-inter text-xs text-[#0B1F33] dark:text-white"
+                />
+                <View className="flex-row gap-2.5">
                   <TextInput
-                    value={cardNumber}
-                    onChangeText={(t) => setCardNumber(t.replace(/[^0-9]/g, '').slice(0, 16))}
-                    placeholder="Card Number (16 Digits)"
+                    value={cardExpiry}
+                    onChangeText={(t) => {
+                      let clean = t.replace(/[^0-9]/g, '').slice(0, 4);
+                      if (clean.length > 2) clean = `${clean.slice(0, 2)}/${clean.slice(2)}`;
+                      setCardExpiry(clean);
+                    }}
+                    placeholder="MM/YY"
                     placeholderTextColor="#94A3B8"
                     keyboardType="numeric"
-                    className="font-inter text-xs text-[#0B1F33] dark:text-white"
+                    maxLength={5}
+                    className="flex-1 rounded-xl border border-[#DCE5E9] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#071320] px-3 py-2.5 font-inter text-xs text-[#0B1F33] dark:text-white text-center"
                   />
-                </View>
-                <View className="rounded-xl border border-[#DCE5E9] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#071320] px-3 py-2.5">
                   <TextInput
-                    value={cardHolder}
-                    onChangeText={setCardHolder}
-                    placeholder="Cardholder Full Name"
+                    value={cardCvv}
+                    onChangeText={(t) => setCardCvv(t.replace(/[^0-9]/g, '').slice(0, 3))}
+                    placeholder="CVV"
                     placeholderTextColor="#94A3B8"
-                    className="font-inter text-xs text-[#0B1F33] dark:text-white"
+                    keyboardType="numeric"
+                    secureTextEntry
+                    maxLength={3}
+                    className="flex-1 rounded-xl border border-[#DCE5E9] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#071320] px-3 py-2.5 font-inter text-xs text-[#0B1F33] dark:text-white text-center"
                   />
-                </View>
-                <View className="flex-row gap-2.5">
-                  <View className="flex-1 rounded-xl border border-[#DCE5E9] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#071320] px-3 py-2.5">
-                    <TextInput
-                      value={cardExpiry}
-                      onChangeText={(t) => {
-                        let clean = t.replace(/[^0-9]/g, '').slice(0, 4);
-                        if (clean.length > 2) clean = `${clean.slice(0, 2)}/${clean.slice(2)}`;
-                        setCardExpiry(clean);
-                      }}
-                      placeholder="MM/YY"
-                      placeholderTextColor="#94A3B8"
-                      keyboardType="numeric"
-                      maxLength={5}
-                      className="font-inter text-xs text-[#0B1F33] dark:text-white text-center"
-                    />
-                  </View>
-                  <View className="flex-1 rounded-xl border border-[#DCE5E9] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#071320] px-3 py-2.5">
-                    <TextInput
-                      value={cardCvv}
-                      onChangeText={(t) => setCardCvv(t.replace(/[^0-9]/g, '').slice(0, 3))}
-                      placeholder="CVV"
-                      placeholderTextColor="#94A3B8"
-                      keyboardType="numeric"
-                      secureTextEntry
-                      maxLength={3}
-                      className="font-inter text-xs text-[#0B1F33] dark:text-white text-center"
-                    />
-                  </View>
                 </View>
               </Card>
             )}
@@ -655,14 +874,16 @@ export default function DoctorBookingScreen() {
                     <TouchableOpacity
                       key={b}
                       onPress={() => setSelectedBank(b)}
-                      className={`rounded-full px-3 py-1.5 border ${selectedBank === b
+                      className={`rounded-full px-3 py-1.5 border ${
+                        selectedBank === b
                           ? 'bg-[#006D77] border-[#006D77]'
                           : 'bg-[#F4F7F8] dark:bg-[#071320] border-[#E2E8F0] dark:border-[#163656]'
-                        }`}
+                      }`}
                     >
                       <Text
-                        className={`font-inter-semibold text-xs ${selectedBank === b ? 'text-white' : 'text-[#0B1F33] dark:text-slate-200'
-                          }`}
+                        className={`font-inter-semibold text-xs ${
+                          selectedBank === b ? 'text-white' : 'text-[#0B1F33] dark:text-slate-200'
+                        }`}
                       >
                         {b}
                       </Text>
@@ -673,8 +894,8 @@ export default function DoctorBookingScreen() {
             )}
           </MotionView>
 
-          {/* 6. Transparent Fee Summary Breakdown */}
-          <MotionView delay={260}>
+          {/* 6. Transparent Fee Summary */}
+          <MotionView delay={210}>
             <Card className="p-4 space-y-3 border border-[#E2E8F0] dark:border-[#163656]">
               <View className="flex-row justify-between items-center">
                 <Text className="font-inter text-xs text-slate-500 dark:text-slate-400">Doctor Consultation Fee</Text>
@@ -686,37 +907,35 @@ export default function DoctorBookingScreen() {
                 <Text className="font-inter text-xs text-slate-500 dark:text-slate-400">
                   Digital E-Prescription &amp; EHR Vault
                 </Text>
-                <View className="flex-row items-center gap-1.5">
-                  <Text className="font-inter text-xs text-slate-400 line-through">₹99</Text>
-                  <Text className="font-inter-bold text-xs text-emerald-600 dark:text-emerald-400">FREE</Text>
-                </View>
+                <Text className="font-inter-bold text-xs text-emerald-600 dark:text-emerald-400">FREE</Text>
               </View>
               <View className="h-[1px] bg-[#E2E8F0] dark:bg-[#163656]" />
               <View className="flex-row justify-between items-center pt-1">
-                <Text className="font-inter-bold text-sm text-[#0B1F33] dark:text-white">Total Amount Payable</Text>
+                <Text className="font-inter-bold text-sm text-[#0B1F33] dark:text-white">Total Payable</Text>
                 <Text className="font-inter-bold text-xl text-[#006D77] dark:text-[#83C5BE]">
                   ₹{selectedDoctor.fee}
-                </Text>
-              </View>
-              <View className="flex-row items-center gap-1.5 pt-1">
-                <ShieldCheck size={14} color="#10B981" />
-                <Text className="font-inter text-[11px] text-slate-500 dark:text-slate-400">
-                  100% Refundable if cancelled at least 2 hours before the call.
                 </Text>
               </View>
             </Card>
           </MotionView>
 
-          {/* Pay Button */}
           <Button
-            title={isBooking ? 'Processing Payment & Booking...' : `Pay ₹${selectedDoctor.fee} & Confirm`}
+            title={
+              isBooking
+                ? 'Verifying & Confirming...'
+                : paymentMethod === 'UPI' && !qrDetails
+                ? `Generate QR & Pay ₹${selectedDoctor.fee}`
+                : paymentMethod === 'UPI'
+                ? `Verify UTR & Confirm Booking (₹${selectedDoctor.fee})`
+                : `Pay ₹${selectedDoctor.fee} & Confirm`
+            }
             onPress={handleBookAndPay}
-            disabled={!selectedTime || isBooking}
-            isLoading={isBooking}
+            disabled={!selectedTime || isBooking || loadingQr}
+            isLoading={isBooking || loadingQr}
           />
         </ScrollView>
 
-        {/* ── CLINICAL CONFIRMATION RECEIPT MODAL ── */}
+        {/* Clinical Confirmation Invoice Receipt Modal */}
         <Modal visible={showConfirmModal} animationType="slide" transparent>
           <View className="flex-1 bg-black/70 justify-end">
             <View
@@ -728,44 +947,49 @@ export default function DoctorBookingScreen() {
                   <CheckCircle2 size={46} color="#10B981" />
                 </View>
                 <Text className="font-inter-bold text-2xl text-[#0B1F33] dark:text-white">
-                  Payment Confirmed!
+                  Clinical Invoice &amp; Booking Confirmed
                 </Text>
                 <Text className="font-inter text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Your doctor appointment has been successfully scheduled.
+                  Verified payment receipt issued for your consultation.
                 </Text>
               </View>
 
-              {/* Receipt Summary Card */}
               {receiptData && (
                 <Card className="p-4 space-y-2.5 mb-5 bg-[#F8FAFB] dark:bg-[#0B1F33] border border-[#E2E8F0] dark:border-[#163656]">
                   <View className="flex-row justify-between items-center pb-2 border-b border-[#E2E8F0] dark:border-[#163656]">
-                    <Text className="font-inter-semibold text-xs text-slate-500 dark:text-slate-400">
-                      Receipt Ref
-                    </Text>
+                    <Text className="font-inter-semibold text-xs text-slate-500">Receipt No.</Text>
                     <Text className="font-inter-bold text-xs text-[#006D77] dark:text-[#83C5BE]">
                       #{receiptData.receiptId}
                     </Text>
                   </View>
                   <View className="flex-row justify-between items-center">
-                    <Text className="font-inter text-xs text-slate-500 dark:text-slate-400">Doctor</Text>
+                    <Text className="font-inter text-xs text-slate-500">Doctor</Text>
                     <Text className="font-inter-bold text-xs text-[#0B1F33] dark:text-white">
-                      {receiptData.doctorName}
+                      {receiptData.doctorName} ({receiptData.specialty})
                     </Text>
                   </View>
                   <View className="flex-row justify-between items-center">
-                    <Text className="font-inter text-xs text-slate-500 dark:text-slate-400">Consultation</Text>
-                    <Text className="font-inter-semibold text-xs text-[#006D77] dark:text-[#83C5BE]">
-                      {receiptData.mode === 'VIDEO' ? 'Secure HD Video Call' : 'Clinic In-Person Visit'}
+                    <Text className="font-inter text-xs text-slate-500">Clinic / Hospital</Text>
+                    <Text className="font-inter-semibold text-xs text-[#0B1F33] dark:text-white" numberOfLines={1}>
+                      {receiptData.hospitalName}
                     </Text>
                   </View>
                   <View className="flex-row justify-between items-center">
-                    <Text className="font-inter text-xs text-slate-500 dark:text-slate-400">Slot Scheduled</Text>
+                    <Text className="font-inter text-xs text-slate-500">Slot Scheduled</Text>
                     <Text className="font-inter-bold text-xs text-[#0B1F33] dark:text-white">
-                      {chosenDateObj?.fullLabel} at {receiptData.time} IST
+                      {chosenDateObj?.fullLabel} · {receiptData.time} IST
                     </Text>
                   </View>
+                  {receiptData.transactionId ? (
+                    <View className="flex-row justify-between items-center">
+                      <Text className="font-inter text-xs text-slate-500">Transaction / UTR</Text>
+                      <Text className="font-inter-mono text-xs text-[#0B1F33] dark:text-white">
+                        {receiptData.transactionId}
+                      </Text>
+                    </View>
+                  ) : null}
                   <View className="flex-row justify-between items-center pt-2 border-t border-[#E2E8F0] dark:border-[#163656]">
-                    <Text className="font-inter-bold text-xs text-[#0B1F33] dark:text-white">Amount Paid</Text>
+                    <Text className="font-inter-bold text-xs text-[#0B1F33] dark:text-white">Total Paid</Text>
                     <View className="flex-row items-center gap-1.5">
                       <View className="rounded-full bg-emerald-100 dark:bg-emerald-950 px-2 py-0.5">
                         <Text className="font-inter-bold text-[10px] text-emerald-700 dark:text-emerald-300">
@@ -778,47 +1002,17 @@ export default function DoctorBookingScreen() {
                     </View>
                   </View>
 
-                  {/* Hospital OPD Pass Details if In-Person */}
                   {receiptData.mode === 'IN_PERSON' && (
-                    <View className="mt-2 pt-2 border-t border-[#E2E8F0] dark:border-[#163656] space-y-1.5">
-                      <View className="flex-row items-center gap-1.5">
-                        <Building2 size={13} color="#006D77" />
-                        <Text className="font-inter-bold text-[11px] text-[#006D77] dark:text-[#83C5BE]">
-                          Hospital OPD Walk-in Pass
-                        </Text>
-                      </View>
-                      <View className="flex-row justify-between items-center">
-                        <Text className="font-inter text-[11px] text-slate-500">Hospital</Text>
-                        <Text className="font-inter-semibold text-[11px] text-[#0B1F33] dark:text-white" numberOfLines={1}>
-                          {receiptData.hospitalName}
-                        </Text>
-                      </View>
-                      <View className="flex-row justify-between items-center">
-                        <Text className="font-inter text-[11px] text-slate-500">OPD Counter</Text>
-                        <Text className="font-inter-medium text-[11px] text-[#0B1F33] dark:text-white">
-                          {receiptData.clinicAddress}
-                        </Text>
-                      </View>
-                      <View className="flex-row justify-between items-center pt-1">
-                        <Text className="font-inter-bold text-[11px] text-[#0B1F33] dark:text-white">OPD Token</Text>
-                        <View className="rounded-md bg-emerald-100 dark:bg-emerald-950 px-2 py-0.5">
-                          <Text className="font-inter-bold text-xs text-emerald-700 dark:text-emerald-300">
-                            #{receiptData.opdToken || 'OPD-WALKIN'}
-                          </Text>
-                        </View>
-                      </View>
+                    <View className="mt-2 pt-2 border-t border-[#E2E8F0] dark:border-[#163656] space-y-1">
+                      <Text className="font-inter-bold text-[11px] text-[#006D77] dark:text-[#83C5BE]">
+                        OPD Pass #{receiptData.opdToken} · {receiptData.clinicAddress}
+                      </Text>
                     </View>
                   )}
                 </Card>
               )}
 
-              <Text className="font-inter text-[11px] text-center text-slate-500 dark:text-slate-400 mb-4">
-                ✉️ Booking confirmation &amp; receipt have been dispatched to your email.
-              </Text>
-
-              <View className="space-y-2.5">
-                <Button title="View in Appointments" onPress={handleFinish} />
-              </View>
+              <Button title="View in Appointments" onPress={handleFinish} />
             </View>
           </View>
         </Modal>
@@ -826,31 +1020,18 @@ export default function DoctorBookingScreen() {
     );
   }
 
-  // Doctor selection screen if navigated without doctorId
-  const filteredDoctorList = useMemo(() => {
-    const q = doctorSearch.trim().toLowerCase();
-    if (!q) return doctorList;
-    return doctorList.filter(
-      (d) =>
-        d.name.toLowerCase().includes(q) ||
-        d.specialty.toLowerCase().includes(q) ||
-        (d.hospitalName || '').toLowerCase().includes(q) ||
-        (d.clinicAddress || '').toLowerCase().includes(q)
-    );
-  }, [doctorList, doctorSearch]);
-
+  // Doctor selection list when opened without params
   return (
     <View className="flex-1 bg-[#F6F8F9] dark:bg-[#071320]">
-      <ScreenHeader title="Select Verified Specialist" subtitle="Top NMC-Certified Doctors & Hospitals" />
+      <ScreenHeader title="Select Verified Specialist" subtitle="Board-Certified Doctors & Hospitals" />
 
-      {/* Hospital & Doctor Search Bar */}
       <View className="px-5 pt-3 pb-1">
         <View className="flex-row items-center rounded-2xl border border-[#DCE5E9] dark:border-[#163656] bg-white dark:bg-[#0B1F33] px-3.5 py-2.5 shadow-2xs">
           <Search size={16} color={isDark ? '#83C5BE' : '#006D77'} />
           <TextInput
             value={doctorSearch}
             onChangeText={setDoctorSearch}
-            placeholder="Search doctor, hospital (Apollo, Fortis, Max)..."
+            placeholder="Search doctor, specialty, or hospital..."
             placeholderTextColor="#94A3B8"
             className="flex-1 font-inter text-xs text-[#0B1F33] dark:text-white ml-2.5 py-0"
             autoCapitalize="none"
@@ -876,17 +1057,14 @@ export default function DoctorBookingScreen() {
           <View className="py-20 items-center justify-center">
             <ActivityIndicator size="large" color="#006D77" />
             <Text className="mt-3 font-inter text-xs text-slate-500 dark:text-slate-400">
-              Loading board-certified doctors...
+              Loading verified doctors...
             </Text>
           </View>
         ) : filteredDoctorList.length === 0 ? (
           <Card className="items-center py-12 space-y-2">
             <Stethoscope size={36} color="#94A3B8" />
             <Text className="font-inter-semibold text-base text-[#0B1F33] dark:text-white">
-              No Doctors or Hospitals Found
-            </Text>
-            <Text className="font-inter text-xs text-slate-400 text-center px-4">
-              Try searching by specialty (Cardiology, Dermatology) or clear search filter.
+              No Doctors Found
             </Text>
           </Card>
         ) : (
@@ -913,21 +1091,18 @@ export default function DoctorBookingScreen() {
                           ₹{doctor.fee}
                         </Text>
                       </View>
-
-                      {/* Hospital & Address Tag */}
-                      {doctor.hospitalName && (
+                      {doctor.hospitalName ? (
                         <View className="flex-row items-center gap-1 mt-0.5">
                           <Building2 size={11} color="#64748B" />
                           <Text className="font-inter-medium text-[11px] text-slate-500 dark:text-slate-400" numberOfLines={1}>
                             {doctor.hospitalName}
                           </Text>
                         </View>
-                      )}
-
+                      ) : null}
                       <View className="flex-row items-center gap-1 mt-1">
                         <Star size={12} color="#F59E0B" fill="#F59E0B" />
                         <Text className="font-inter-bold text-xs text-[#0B1F33] dark:text-white">
-                          {doctor.rating.toFixed(1)}
+                          {doctor.rating > 0 ? doctor.rating.toFixed(1) : 'New'}
                         </Text>
                         <Text className="font-inter text-[11px] text-slate-400">• Tap to book &amp; pay</Text>
                       </View>

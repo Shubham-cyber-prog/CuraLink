@@ -34,51 +34,18 @@ export default function SymptomCheckerTabScreen() {
     setErrorMsg(null);
 
     try {
-      const response = await api.post<AnalysisResult>('/symptom-checker', { symptoms }).catch(() => null);
+      const response = await api.post<AnalysisResult>('/symptom-checker', { symptoms });
 
       if (response && response.data) {
         setResult(response.data);
       } else {
-        const lower = symptoms.toLowerCase();
-        let triageCategory: 'RED' | 'YELLOW' | 'GREEN' = 'GREEN';
-        let severity: 'Emergency' | 'Moderate' | 'Mild' = 'Mild';
-        let urgencyLabel = 'Routine Care & Follow-up';
-        let specialist = 'General Practice';
-        let causes = ['Seasonal Viral Infection', 'Mild Allergic Reaction', 'Fatigue or Dehydration'];
-        let recommendation = 'Stay hydrated, rest, and book a routine video consultation if symptoms continue.';
-
-        if (lower.includes('chest') || lower.includes('breath') || lower.includes('faint') || lower.includes('stroke')) {
-          triageCategory = 'RED';
-          severity = 'Emergency';
-          urgencyLabel = 'Immediate Emergency Medical Care Required';
-          specialist = 'Cardiology';
-          causes = ['Acute Cardiac Symptom', 'Respiratory Distress', 'Vascular Concern'];
-          recommendation = 'Seek immediate emergency medical attention or call 112 right away.';
-        } else if (lower.includes('fever') || lower.includes('headache') || lower.includes('migraine') || lower.includes('rash') || lower.includes('pain')) {
-          triageCategory = 'YELLOW';
-          severity = 'Moderate';
-          urgencyLabel = 'Same-Day or Next-Day Consultation Recommended';
-          specialist = lower.includes('headache') || lower.includes('migraine')
-            ? 'Neurology'
-            : lower.includes('rash') || lower.includes('skin')
-            ? 'Dermatology'
-            : 'General Practice';
-          causes = ['Migraine / Tension Headache', 'Acute Viral Infection', 'Localized Inflammation'];
-          recommendation = 'Schedule a video consultation within 24 hours to evaluate symptoms and get prescribed care.';
-        }
-
-        setResult({
-          triageCategory,
-          severity,
-          urgencyLabel,
-          summary: `Clinical triage for: "${symptoms.trim().slice(0, 90)}"`,
-          recommendedSpecialist: specialist,
-          possibleCauses: causes,
-          recommendedAction: recommendation,
-        });
+        throw new Error(response?.message || 'AI triage service did not return a structured diagnosis.');
       }
-    } catch {
-      setErrorMsg('Failed to process symptom assessment. Please try again.');
+    } catch (err: any) {
+      setErrorMsg(
+        err?.message ||
+          'Unable to reach the CuraLink Clinical AI backend right now. Please check your connection and try again.'
+      );
     } finally {
       setIsAnalyzing(false);
     }

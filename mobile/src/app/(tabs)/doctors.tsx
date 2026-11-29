@@ -88,7 +88,7 @@ export default function DoctorsTabScreen() {
       id: d.id || d.userId,
       name: rawName.startsWith('Dr.') ? rawName : `Dr. ${rawName}`,
       specialty: d.specialization || d.specialty || 'General Practice',
-      rating: typeof d.rating === 'number' && d.rating > 0 ? d.rating : 4.9,
+      rating: typeof d.rating === 'number' && d.rating > 0 ? d.rating : 0,
       reviewCount: typeof d.reviewCount === 'number' ? d.reviewCount : 0,
       experience: d.experience || `${d.experienceYears || 5}+ yrs exp`,
       nextAvailable: d.nextAvailableDate

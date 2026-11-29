@@ -1,7 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  View,
-  Text,
   ScrollView,
   RefreshControl,
   Pressable,
@@ -10,6 +8,10 @@ import {
   Modal,
   TouchableOpacity,
   TextInput,
+  Image,
+  Linking,
+  View,
+  Text,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
@@ -31,6 +33,10 @@ import {
   Pill,
   FileText,
   Sparkles,
+  CalendarClock,
+  QrCode,
+  ExternalLink,
+  Receipt,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, Badge } from '../../components/UI';
@@ -85,9 +91,35 @@ export default function AppointmentsScreen() {
   // Quick Pay Modal State
   const [payingAppt, setPayingAppt] = useState<MobileAppointment | null>(null);
   const [payMethod, setPayMethod] = useState<'UPI' | 'CARD' | 'NETBANKING'>('UPI');
-  const [upiVpa, setUpiVpa] = useState('subham@okaxis');
+  const [upiVpa, setUpiVpa] = useState('');
+  const [utrInput, setUtrInput] = useState('');
+  const [upiQrData, setUpiQrData] = useState<any | null>(null);
+  const [loadingUpiQr, setLoadingUpiQr] = useState(false);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [paymentSuccessData, setPaymentSuccessData] = useState<any | null>(null);
+  const [receiptModalAppt, setReceiptModalAppt] = useState<MobileAppointment | null>(null);
+
+  // Reschedule Modal State
+  const [rescheduleAppt, setRescheduleAppt] = useState<MobileAppointment | null>(null);
+  const [rescheduleDates] = useState(() => {
+    const out: Array<{ iso: string; label: string }> = [];
+    const now = new Date();
+    const ist = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + 5.5 * 3600000);
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(ist);
+      d.setDate(d.getDate() + i);
+      out.push({
+        iso: d.toISOString().split('T')[0],
+        label: i === 0 ? 'Today' : i === 1 ? 'Tmrw' : d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }),
+      });
+    }
+    return out;
+  });
+  const [rescheduleDateIso, setRescheduleDateIso] = useState<string>('');
+  const [rescheduleSlots, setRescheduleSlots] = useState<string[]>([]);
+  const [rescheduleTime, setRescheduleTime] = useState<string | null>(null);
+  const [loadingRescheduleSlots, setLoadingRescheduleSlots] = useState(false);
+  const [isRescheduling, setIsRescheduling] = useState(false);
 
   // Review Doctor Modal State
   const [reviewingAppt, setReviewingAppt] = useState<MobileAppointment | null>(null);
@@ -134,38 +166,114 @@ export default function AppointmentsScreen() {
     fetchAppointments();
   }, [fetchAppointments]);
 
-  const handleOpenPayModal = (appt: MobileAppointment) => {
+  const handleOpenPayModal = async (appt: MobileAppointment) => {
     setPayingAppt(appt);
     setPaymentSuccessData(null);
+    setUtrInput('');
+    setUpiQrData(null);
+    setLoadingUpiQr(true);
+    try {
+      const qrRes = await api.post<any>('/payments/upipay/create-qr', { appointmentId: appt.id });
+      if (qrRes?.success && qrRes.data) {
+        setUpiQrData(qrRes.data);
+      }
+    } catch {
+      // Allow fallback to Card/NetBanking or retry
+    } finally {
+      setLoadingUpiQr(false);
+    }
   };
 
   const executePayment = async () => {
     if (!payingAppt) return;
+    if (payMethod === 'UPI' && !utrInput.trim() && !upiVpa.trim()) {
+      Alert.alert('UTR Required', 'Enter the 12-digit UTR / Transaction reference or your paying UPI ID after scanning.');
+      return;
+    }
+
     setIsProcessingPayment(true);
     try {
-      const payPayload: any = {
-        appointmentId: payingAppt.id,
-        method: payMethod,
-      };
-      if (payMethod === 'UPI') payPayload.upiId = upiVpa.trim() || 'user@okaxis';
-
-      const res = await api.post<any>('/payments/checkout', payPayload);
-      if (!res.success) throw new Error(res.message || 'Payment failed');
-
-      const receipt = res?.data?.receipt || res?.data?.payment;
-      setPaymentSuccessData({
-        receiptId: receipt?.receiptId || receipt?.id || `RCPT-${Date.now().toString().slice(-6)}`,
-        doctorName: payingAppt.doctorName,
-        fee: payingAppt.fee,
-        method: payMethod,
-        date: payingAppt.date,
-        time: payingAppt.time,
-      });
+      if (payMethod === 'UPI') {
+        const res = await api.post<any>('/payments/upipay/verify', {
+          appointmentId: payingAppt.id,
+          utr: utrInput.trim() || undefined,
+          upiId: upiVpa.trim() || undefined,
+        });
+        if (!res.success) throw new Error(res.message || 'UPI verification failed');
+        const receipt = res?.data?.receipt || {};
+        setPaymentSuccessData({
+          receiptId: receipt.receiptNumber || receipt.transactionId || `CL-${payingAppt.id.slice(-6).toUpperCase()}`,
+          doctorName: receipt.doctorName || payingAppt.doctorName,
+          fee: receipt.amount || payingAppt.fee,
+          method: 'UPI / Scanner',
+          date: payingAppt.date,
+          time: payingAppt.time,
+        });
+      } else {
+        const res = await api.post<any>('/payments/checkout', {
+          appointmentId: payingAppt.id,
+          method: payMethod,
+        });
+        if (!res.success) throw new Error(res.message || 'Payment failed');
+        const receipt = res?.data?.receipt || res?.data?.payment;
+        setPaymentSuccessData({
+          receiptId: receipt?.receiptId || receipt?.id || `RCPT-${Date.now().toString().slice(-6)}`,
+          doctorName: payingAppt.doctorName,
+          fee: payingAppt.fee,
+          method: payMethod,
+          date: payingAppt.date,
+          time: payingAppt.time,
+        });
+      }
       await fetchAppointments();
     } catch (err: any) {
       Alert.alert('Payment Error', err?.message || 'Could not process payment.');
     } finally {
       setIsProcessingPayment(false);
+    }
+  };
+
+  const fetchRescheduleSlots = useCallback(async (doctorId: string, dateIso: string) => {
+    setLoadingRescheduleSlots(true);
+    try {
+      const res = await api.get<any>(`/doctors/${doctorId}/availability?date=${encodeURIComponent(dateIso)}&timezone=Asia/Kolkata`);
+      const slots: string[] = Array.isArray(res?.data?.slots) ? res.data.slots : [];
+      setRescheduleSlots(slots);
+      setRescheduleTime(slots[0] || null);
+    } catch {
+      setRescheduleSlots([]);
+      setRescheduleTime(null);
+    } finally {
+      setLoadingRescheduleSlots(false);
+    }
+  }, []);
+
+  const handleOpenReschedule = (appt: MobileAppointment) => {
+    const defaultDate = rescheduleDates[0]?.iso || new Date().toISOString().split('T')[0];
+    setRescheduleAppt(appt);
+    setRescheduleDateIso(defaultDate);
+    fetchRescheduleSlots(appt.doctorId, defaultDate);
+  };
+
+  const executeReschedule = async () => {
+    if (!rescheduleAppt || !rescheduleDateIso || !rescheduleTime) {
+      Alert.alert('Select Slot', 'Please pick a date and open time slot.');
+      return;
+    }
+    setIsRescheduling(true);
+    try {
+      const res = await api.patch(`/appointments/${rescheduleAppt.id}/reschedule`, {
+        date: rescheduleDateIso,
+        time: rescheduleTime,
+      });
+      if (!res?.success) throw new Error(res?.message || 'Could not reschedule');
+      Alert.alert('Rescheduled', `Appointment moved to ${rescheduleDateIso} at ${rescheduleTime}.`);
+      setRescheduleAppt(null);
+      await fetchAppointments();
+    } catch (err: any) {
+      Alert.alert('Reschedule Error', err?.message || 'Selected slot could not be booked.');
+    } finally {
+      setIsRescheduling(false);
     }
   };
 
@@ -375,6 +483,18 @@ export default function AppointmentsScreen() {
                         />
                       </View>
                       <MotionPressable
+                        onPress={() => handleOpenReschedule(appt)}
+                        className="h-10 w-10 items-center justify-center rounded-full border border-[#E2E8F0] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#112A44]"
+                      >
+                        <CalendarClock size={17} color={isDark ? '#83C5BE' : '#006D77'} />
+                      </MotionPressable>
+                      <MotionPressable
+                        onPress={() => setReceiptModalAppt(appt)}
+                        className="h-10 w-10 items-center justify-center rounded-full border border-[#E2E8F0] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#112A44]"
+                      >
+                        <Receipt size={17} color={isDark ? '#83C5BE' : '#006D77'} />
+                      </MotionPressable>
+                      <MotionPressable
                         onPress={() =>
                           router.push({
                             pathname: '/chat',
@@ -405,6 +525,12 @@ export default function AppointmentsScreen() {
                           onPress={() => handleOpenPayModal(appt)}
                         />
                       </View>
+                      <MotionPressable
+                        onPress={() => handleOpenReschedule(appt)}
+                        className="px-3 items-center justify-center rounded-full border border-[#E2E8F0] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#112A44]"
+                      >
+                        <CalendarClock size={16} color={isDark ? '#83C5BE' : '#006D77'} />
+                      </MotionPressable>
                       <MotionPressable
                         onPress={() => handleCancel(appt)}
                         disabled={busy}
@@ -563,14 +689,54 @@ export default function AppointmentsScreen() {
                   </View>
 
                   {payMethod === 'UPI' && (
-                    <View className="rounded-xl border border-[#E2E8F0] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#0B1F33] px-3.5 py-2.5">
+                    <View className="space-y-2.5">
+                      {loadingUpiQr ? (
+                        <View className="py-4 items-center">
+                          <ActivityIndicator size="small" color="#006D77" />
+                          <Text className="font-inter text-[11px] text-slate-400 mt-1">
+                            Loading doctor&apos;s QR scanner...
+                          </Text>
+                        </View>
+                      ) : upiQrData?.qrImage ? (
+                        <View className="items-center p-3 rounded-2xl bg-white border border-slate-200">
+                          <Image
+                            source={{ uri: upiQrData.qrImage }}
+                            className="w-36 h-36"
+                            resizeMode="contain"
+                          />
+                          <Text className="font-inter-semibold text-[11px] text-slate-600 mt-1">
+                            {upiQrData.settlementType === 'DIRECT_DOCTOR_SCANNER'
+                              ? upiQrData.uploadedQrLabel || 'Clinic Payment QR Scanner'
+                              : `UPI: ${upiQrData.vpa}`}
+                          </Text>
+                          {Boolean(upiQrData.upiUri) && (
+                            <TouchableOpacity
+                              onPress={() => Linking.openURL(upiQrData.upiUri)}
+                              className="mt-2 px-3 py-1 rounded-full bg-[#EAF4F5] flex-row items-center gap-1"
+                            >
+                              <ExternalLink size={11} color="#006D77" />
+                              <Text className="font-inter-bold text-[11px] text-[#006D77]">
+                                Open UPI App
+                              </Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                      ) : null}
+
+                      <TextInput
+                        value={utrInput}
+                        onChangeText={setUtrInput}
+                        placeholder="Enter 12-digit UTR / Payment Ref No."
+                        placeholderTextColor="#94A3B8"
+                        className="rounded-xl border border-[#E2E8F0] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#0B1F33] px-3.5 py-2.5 font-inter text-xs text-[#0B1F33] dark:text-white"
+                      />
                       <TextInput
                         value={upiVpa}
                         onChangeText={setUpiVpa}
-                        placeholder="UPI ID (e.g. name@okaxis)"
+                        placeholder="Your paying UPI ID (optional)"
                         placeholderTextColor="#94A3B8"
                         autoCapitalize="none"
-                        className="font-inter text-xs text-[#0B1F33] dark:text-white"
+                        className="rounded-xl border border-[#E2E8F0] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#0B1F33] px-3.5 py-2.5 font-inter text-xs text-[#0B1F33] dark:text-white"
                       />
                     </View>
                   )}
@@ -868,6 +1034,140 @@ export default function AppointmentsScreen() {
 
               <Button title="Close Prescription" onPress={() => setViewingRx(null)} className="mt-2" />
             </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── 4. 1-CLICK RESCHEDULE MODAL ── */}
+      <Modal visible={Boolean(rescheduleAppt)} animationType="slide" transparent>
+        <View className="flex-1 bg-black/60 justify-end">
+          <View
+            style={{ paddingBottom: Math.max(insets.bottom, 20) }}
+            className="rounded-t-[32px] bg-white dark:bg-[#071320] p-6 border-t border-[#E2E8F0] dark:border-[#163656] space-y-4"
+          >
+            <View className="flex-row items-center justify-between pb-3 border-b border-[#EDF3F4] dark:border-[#163656]">
+              <View>
+                <Text className="font-inter-bold text-lg text-[#0B1F33] dark:text-white">
+                  Reschedule Appointment
+                </Text>
+                <Text className="font-inter text-xs text-slate-500">
+                  With {rescheduleAppt?.doctorName}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setRescheduleAppt(null)}
+                className="h-8 w-8 rounded-full items-center justify-center bg-[#F4F7F8] dark:bg-[#112A44]"
+              >
+                <X size={16} color={isDark ? '#FFFFFF' : '#0B1F33'} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              {rescheduleDates.map((d) => {
+                const active = rescheduleDateIso === d.iso;
+                return (
+                  <TouchableOpacity
+                    key={d.iso}
+                    onPress={() => {
+                      setRescheduleDateIso(d.iso);
+                      if (rescheduleAppt) fetchRescheduleSlots(rescheduleAppt.doctorId, d.iso);
+                    }}
+                    className={`px-3.5 py-2 rounded-xl border ${
+                      active
+                        ? 'bg-[#006D77] border-[#006D77]'
+                        : 'bg-[#F6F8F9] dark:bg-[#0B1F33] border-[#E2E8F0] dark:border-[#163656]'
+                    }`}
+                  >
+                    <Text className={`font-inter-bold text-xs ${active ? 'text-white' : 'text-[#0B1F33] dark:text-white'}`}>
+                      {d.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            {loadingRescheduleSlots ? (
+              <View className="py-6 items-center">
+                <ActivityIndicator size="small" color="#006D77" />
+              </View>
+            ) : rescheduleSlots.length === 0 ? (
+              <Text className="font-inter text-xs text-amber-600 text-center py-4">
+                No open slots available on this date. Pick another date above.
+              </Text>
+            ) : (
+              <View className="flex-row flex-wrap gap-2">
+                {rescheduleSlots.map((slot) => {
+                  const active = rescheduleTime === slot;
+                  return (
+                    <TouchableOpacity
+                      key={slot}
+                      onPress={() => setRescheduleTime(slot)}
+                      className={`px-3.5 py-2 rounded-full border ${
+                        active
+                          ? 'bg-[#006D77] border-[#006D77]'
+                          : 'bg-white dark:bg-[#0B1F33] border-[#E2E8F0] dark:border-[#163656]'
+                      }`}
+                    >
+                      <Text className={`font-inter-semibold text-xs ${active ? 'text-white' : 'text-[#0B1F33] dark:text-white'}`}>
+                        {slot}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+
+            <Button
+              title={isRescheduling ? 'Rescheduling...' : 'Confirm New Time Slot'}
+              onPress={executeReschedule}
+              isLoading={isRescheduling}
+              disabled={!rescheduleTime || isRescheduling}
+            />
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── 5. CLINICAL RECEIPT MODAL ── */}
+      <Modal visible={Boolean(receiptModalAppt)} animationType="fade" transparent>
+        <View className="flex-1 bg-black/60 justify-center p-5">
+          <View className="rounded-3xl bg-white dark:bg-[#071320] p-6 border border-[#E2E8F0] dark:border-[#163656] space-y-4">
+            <View className="flex-row items-center justify-between">
+              <Text className="font-inter-bold text-lg text-[#0B1F33] dark:text-white">
+                Consultation Invoice Receipt
+              </Text>
+              <TouchableOpacity onPress={() => setReceiptModalAppt(null)}>
+                <X size={18} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+            {receiptModalAppt && (
+              <Card className="p-4 space-y-2 bg-[#F8FAFB] dark:bg-[#0B1F33]">
+                <View className="flex-row justify-between">
+                  <Text className="font-inter text-xs text-slate-500">Doctor</Text>
+                  <Text className="font-inter-bold text-xs text-[#0B1F33] dark:text-white">
+                    {receiptModalAppt.doctorName}
+                  </Text>
+                </View>
+                <View className="flex-row justify-between">
+                  <Text className="font-inter text-xs text-slate-500">Specialty</Text>
+                  <Text className="font-inter text-xs text-[#006D77] dark:text-[#83C5BE]">
+                    {receiptModalAppt.specialty}
+                  </Text>
+                </View>
+                <View className="flex-row justify-between">
+                  <Text className="font-inter text-xs text-slate-500">Appointment</Text>
+                  <Text className="font-inter-semibold text-xs text-[#0B1F33] dark:text-white">
+                    {receiptModalAppt.date} · {receiptModalAppt.time}
+                  </Text>
+                </View>
+                <View className="flex-row justify-between pt-2 border-t border-slate-200 dark:border-slate-700">
+                  <Text className="font-inter-bold text-xs text-[#0B1F33] dark:text-white">Amount</Text>
+                  <Text className="font-inter-bold text-sm text-emerald-600">
+                    ₹{receiptModalAppt.fee} ({receiptModalAppt.paymentStatus})
+                  </Text>
+                </View>
+              </Card>
+            )}
+            <Button title="Close" onPress={() => setReceiptModalAppt(null)} />
           </View>
         </View>
       </Modal>

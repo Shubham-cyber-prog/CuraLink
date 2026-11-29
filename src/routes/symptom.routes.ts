@@ -298,8 +298,8 @@ const handleSymptomAnalysis = async (req: Request, res: Response) => {
       return;
     }
 
-    const configuredModel = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
-    const modelChain = Array.from(new Set([configuredModel, 'gemini-2.5-flash-lite'])).slice(0, 2);
+    const configuredModel = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
+    const modelChain = Array.from(new Set([configuredModel, 'gemini-flash-lite-latest'])).slice(0, 2);
     const genAI = new GoogleGenerativeAI(geminiKey);
 
     let parsedResult: AnalysisResult | null = null;

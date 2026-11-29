@@ -36,10 +36,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/UI';
 import { api } from '../../lib/api';
+import { getApiBaseUrl } from '../../lib/api-config';
 
 interface JoinResponse {
   roomUrl: string;
   roomName: string;
+  token?: string;
+  wsPath?: string;
+  iceServers?: Array<{ urls: string | string[]; username?: string; credential?: string }>;
   userName?: string;
   isDoctor: boolean;
   doctor?: {
@@ -246,148 +250,238 @@ export default function MobileConsultationScreen() {
     }
   };
 
-  const userName = callData?.userName || (callData?.isDoctor ? 'Dr. Physician' : 'Patient');
+  const userName = callData?.userName || (callData?.isDoctor ? 'Doctor' : 'Patient');
   const returnRoute = callData?.isDoctor ? '/(doctor-tabs)/appointments' : '/(tabs)/appointments';
 
-  // 5. Embedded WebRTC Video Frame HTML
-  // Configured specifically for Mobile WebView with inline WebRTC media permissions
+  const apiRoot = getApiBaseUrl().replace(/\/api\/?$/, '');
+  const wsOrigin = apiRoot.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://');
+  const wsPath = callData?.wsPath || '/ws/consultation';
+  const iceServersJson = JSON.stringify(
+    callData?.iceServers || [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }]
+  );
+  const wsToken = callData?.token || '';
+
+  // 5. Native Zero-Login CuraLink WebRTC Consultation Studio (Syncs live with Web Studio via /ws/consultation)
   const meetingHtml = `
     <!DOCTYPE html>
     <html>
     <head>
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-      <script src="https://meet.jit.si/external_api.js"></script>
       <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         html, body {
-          width: 100%;
-          height: 100%;
-          overflow: hidden;
-          background-color: #090D16;
+          width: 100%; height: 100%; overflow: hidden;
+          background: #060D17; color: #FFFFFF;
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         }
-        #meet { width: 100%; height: 100%; }
+        #remoteWrap {
+          position: relative; width: 100%; height: 100%;
+          display: flex; align-items: center; justify-content: center;
+        }
+        #remoteVideo {
+          width: 100%; height: 100%; object-fit: cover; background: #0B1F33;
+        }
+        #localVideo {
+          position: absolute; right: 14px; bottom: 18px;
+          width: 108px; height: 148px; object-fit: cover;
+          border-radius: 14px; border: 2px solid #006D77;
+          background: #0F172A; transform: scaleX(-1);
+          box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+        }
+        #waitOverlay {
+          position: absolute; inset: 0;
+          display: flex; flex-direction: column; align-items: center; justify-content: center;
+          padding: 24px; text-align: center; background: rgba(6,13,23,0.85);
+        }
+        .pulseCircle {
+          width: 64px; height: 64px; border-radius: 999px;
+          background: rgba(0,109,119,0.28); border: 2px solid #83C5BE;
+          display: flex; align-items: center; justify-content: center;
+          margin-bottom: 14px; font-weight: 700; font-size: 20px; color: #83C5BE;
+        }
+        #statusLabel { font-size: 14px; font-weight: 600; color: #E2E8F0; }
+        #subLabel { font-size: 12px; color: #94A3B8; margin-top: 6px; max-width: 260px; }
       </style>
     </head>
     <body>
-      <div id="meet"></div>
+      <div id="remoteWrap">
+        <video id="remoteVideo" autoplay playsinline></video>
+        <video id="localVideo" autoplay playsinline muted></video>
+        <div id="waitOverlay">
+          <div class="pulseCircle">HD</div>
+          <div id="statusLabel">Joining CuraLink Consultation Room...</div>
+          <div id="subLabel">No external login needed. Connecting camera &amp; audio directly.</div>
+        </div>
+      </div>
+
       <script>
-        let api = null;
-        function initMeeting() {
-          try {
-            if (typeof JitsiMeetExternalAPI === 'undefined') {
-              // Fallback redirect if external_api CDN is blocked
-              window.location.replace("${callData?.roomUrl || 'https://meet.jit.si'}");
-              return;
+        (function() {
+          const appointmentId = ${JSON.stringify(id || '')};
+          const token = ${JSON.stringify(wsToken)};
+          const wsUrlBase = ${JSON.stringify(wsOrigin + wsPath)};
+          const iceServers = ${iceServersJson};
+          const myPeerId = 'mob_' + Math.random().toString(36).slice(2, 10);
+
+          let localStream = null;
+          let pc = null;
+          let ws = null;
+          let remotePeerId = null;
+          let audioEnabled = true;
+          let videoEnabled = true;
+
+          const postRN = (obj) => {
+            try {
+              if (window.ReactNativeWebView) {
+                window.ReactNativeWebView.postMessage(JSON.stringify(obj));
+              }
+            } catch (e) {}
+          };
+
+          const setOverlay = (visible, title, sub) => {
+            const ov = document.getElementById('waitOverlay');
+            const st = document.getElementById('statusLabel');
+            const sb = document.getElementById('subLabel');
+            if (ov) ov.style.display = visible ? 'flex' : 'none';
+            if (st && title) st.textContent = title;
+            if (sb && sub) sb.textContent = sub;
+          };
+
+          const createPeerConn = (targetPeerId) => {
+            if (pc) return pc;
+            remotePeerId = targetPeerId;
+            pc = new RTCPeerConnection({ iceServers });
+
+            if (localStream) {
+              localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
             }
 
-            const domain = "meet.jit.si";
-            const options = {
-              roomName: "${callData?.roomName || 'curalink-room'}",
-              width: "100%",
-              height: "100%",
-              parentNode: document.querySelector('#meet'),
-              userInfo: {
-                displayName: "${userName.replace(/"/g, '\\"')}",
-                role: "${callData?.isDoctor ? 'moderator' : 'participant'}"
-              },
-              configOverwrite: {
-                disableDeepLinking: true,
-                prejoinPageEnabled: false,
-                prejoinConfig: { enabled: false },
-                startWithAudioMuted: false,
-                startWithVideoMuted: false,
-                enableWelcomePage: false,
-                enableClosePage: false,
-                enableInsecureRoomNameWarning: false,
-                disableInviteFunctions: true,
-                hideConferenceSubject: false,
-                hideConferenceTimer: false,
-                enableLobby: false,
-                hideLoginButton: true,
-                waitingForModerator: false,
-                disableModeratorIndicator: true,
-                p2p: {
-                  enabled: true,
-                  preferH264: true
-                },
-                toolbarButtons: [
-                  'microphone',
-                  'camera',
-                  'tileview',
-                  'chat',
-                  'fodeviceselection'
-                ]
-              },
-              interfaceConfigOverwrite: {
-                SHOW_JITSI_WATERMARK: false,
-                SHOW_WATERMARK_FOR_GUESTS: false,
-                SHOW_BRAND_WATERMARK: false,
-                SHOW_POWERED_BY: false,
-                SHOW_PROMOTIONAL_CLOSE_PAGE: false,
-                MOBILE_APP_PROMO: false,
-                HIDE_DEEP_LINKING_LOGO: true,
-                APP_NAME: "CuraLink Telehealth"
+            pc.ontrack = (ev) => {
+              const rv = document.getElementById('remoteVideo');
+              if (rv && ev.streams && ev.streams[0]) {
+                rv.srcObject = ev.streams[0];
+                setOverlay(false);
+                postRN({ type: 'PARTICIPANT_JOINED' });
               }
             };
 
-            api = new JitsiMeetExternalAPI(domain, options);
-
-            api.addEventListeners({
-              readyToClose: function() {
-                if (window.ReactNativeWebView) {
-                  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED' }));
-                }
-              },
-              videoConferenceLeft: function() {
-                if (window.ReactNativeWebView) {
-                  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED' }));
-                }
-              },
-              videoMuteStatusChanged: function(e) {
-                if (window.ReactNativeWebView) {
-                  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'VIDEO_MUTE_CHANGED', muted: e.muted }));
-                }
-              },
-              audioMuteStatusChanged: function(e) {
-                if (window.ReactNativeWebView) {
-                  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'AUDIO_MUTE_CHANGED', muted: e.muted }));
-                }
-              },
-              participantJoined: function(e) {
-                if (window.ReactNativeWebView) {
-                  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'PARTICIPANT_JOINED', participant: e }));
-                }
-              },
-              participantLeft: function(e) {
-                if (window.ReactNativeWebView) {
-                  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'PARTICIPANT_LEFT', participant: e }));
-                }
+            pc.onicecandidate = (ev) => {
+              if (ev.candidate && ws && ws.readyState === 1) {
+                ws.send(JSON.stringify({
+                  type: 'ice-candidate',
+                  targetPeerId: remotePeerId,
+                  candidate: ev.candidate,
+                }));
               }
-            });
+            };
 
-            function handleBridgeCommand(event) {
-              try {
-                const msg = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-                if (!api) return;
-                if (msg.type === 'TOGGLE_AUDIO') api.executeCommand('toggleAudio');
-                if (msg.type === 'TOGGLE_VIDEO') api.executeCommand('toggleVideo');
-                if (msg.type === 'HANGUP') api.executeCommand('hangup');
-              } catch(e) {}
-            }
+            pc.onconnectionstatechange = () => {
+              if (pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed' || pc.connectionState === 'closed')) {
+                postRN({ type: 'PARTICIPANT_LEFT' });
+              }
+            };
 
-            window.addEventListener('message', handleBridgeCommand);
-            document.addEventListener('message', handleBridgeCommand);
-          } catch(err) {
-            if (window.ReactNativeWebView) {
-              window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'INIT_ERROR', error: err.message }));
+            return pc;
+          };
+
+          async function sendOfferTo(targetId) {
+            const conn = createPeerConn(targetId);
+            const offer = await conn.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
+            await conn.setLocalDescription(offer);
+            if (ws && ws.readyState === 1) {
+              ws.send(JSON.stringify({ type: 'offer', targetPeerId: targetId, sdp: conn.localDescription }));
             }
           }
-        }
 
-        // Initialize meeting
-        initMeeting();
+          async function start() {
+            try {
+              if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+                const lv = document.getElementById('localVideo');
+                if (lv) lv.srcObject = localStream;
+              }
+            } catch (e) {
+              setOverlay(true, 'Camera/Mic Access Needed', 'Check app permissions or tap Browser above.');
+            }
+
+            const qs = new URLSearchParams({
+              appointmentId,
+              token,
+              peerId: myPeerId,
+              mic: String(audioEnabled),
+              cam: String(videoEnabled),
+            });
+            ws = new WebSocket(wsUrlBase + '?' + qs.toString());
+
+            ws.onopen = () => {
+              setOverlay(true, 'Waiting for the other participant...', 'Connected directly via CuraLink WebRTC.');
+            };
+
+            ws.onmessage = async (ev) => {
+              try {
+                const msg = JSON.parse(ev.data);
+                if (msg.type === 'welcome' && Array.isArray(msg.peers) && msg.peers.length > 0) {
+                  const remote = msg.peers[0];
+                  createPeerConn(remote.peerId);
+                  if (myPeerId > remote.peerId) {
+                    await sendOfferTo(remote.peerId);
+                  }
+                } else if (msg.type === 'peer-joined' && msg.peer) {
+                  createPeerConn(msg.peer.peerId);
+                  if (myPeerId > msg.peer.peerId) {
+                    await sendOfferTo(msg.peer.peerId);
+                  }
+                } else if (msg.type === 'peer-left') {
+                  postRN({ type: 'PARTICIPANT_LEFT' });
+                  if (pc) { pc.close(); pc = null; }
+                  setOverlay(true, 'Participant left the room', 'You may wait or tap Leave when done.');
+                } else if (msg.type === 'offer' && msg.sdp) {
+                  const conn = createPeerConn(msg.fromPeerId);
+                  await conn.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+                  const answer = await conn.createAnswer();
+                  await conn.setLocalDescription(answer);
+                  ws.send(JSON.stringify({ type: 'answer', targetPeerId: msg.fromPeerId, sdp: conn.localDescription }));
+                } else if (msg.type === 'answer' && msg.sdp && pc) {
+                  await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+                } else if (msg.type === 'ice-candidate' && msg.candidate && pc) {
+                  await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+                }
+              } catch (e) {}
+            };
+
+            ws.onerror = () => {
+              setOverlay(true, 'Signaling Connection Interrupted', 'Check network or tap Leave & retry.');
+            };
+          }
+
+          function handleBridge(event) {
+            try {
+              const cmd = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+              if (cmd.type === 'TOGGLE_AUDIO' && localStream) {
+                audioEnabled = !audioEnabled;
+                localStream.getAudioTracks().forEach((t) => { t.enabled = audioEnabled; });
+                postRN({ type: 'AUDIO_MUTE_CHANGED', muted: !audioEnabled });
+                if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'media-state', micOn: audioEnabled }));
+              }
+              if (cmd.type === 'TOGGLE_VIDEO' && localStream) {
+                videoEnabled = !videoEnabled;
+                localStream.getVideoTracks().forEach((t) => { t.enabled = videoEnabled; });
+                postRN({ type: 'VIDEO_MUTE_CHANGED', muted: !videoEnabled });
+                if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'media-state', cameraOn: videoEnabled }));
+              }
+              if (cmd.type === 'HANGUP') {
+                if (pc) pc.close();
+                if (ws) ws.close();
+                if (localStream) localStream.getTracks().forEach((t) => t.stop());
+                postRN({ type: 'CALL_ENDED' });
+              }
+            } catch (e) {}
+          }
+
+          window.addEventListener('message', handleBridge);
+          document.addEventListener('message', handleBridge);
+          start();
+        })();
       </script>
     </body>
     </html>
@@ -661,15 +755,7 @@ export default function MobileConsultationScreen() {
         <View className="flex-1 bg-black">
           <WebView
             ref={webViewRef}
-            source={
-              callData?.roomUrl
-                ? {
-                    uri: callData.roomUrl.includes('?')
-                      ? `${callData.roomUrl}&live=1`
-                      : `${callData.roomUrl}?live=1`,
-                  }
-                : { html: meetingHtml, baseUrl: 'https://meet.jit.si' }
-            }
+            source={{ html: meetingHtml, baseUrl: 'https://curalink.app' }}
             style={styles.webview}
             allowsInlineMediaPlayback={true}
             mediaPlaybackRequiresUserAction={false}

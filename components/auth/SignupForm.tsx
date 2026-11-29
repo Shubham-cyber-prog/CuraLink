@@ -3,14 +3,15 @@
 import React, { useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { User, Stethoscope, Check } from "lucide-react";
+import { User, Stethoscope, Check, Mail, Lock, ArrowRight, UserPlus, Loader2 } from "lucide-react";
 import { PasswordInput } from "./PasswordInput";
 import { PasswordStrength } from "./PasswordStrength";
 import { AuthError } from "./AuthError";
 import { GoogleAuthButton } from "./GoogleAuthButton";
 import { TurnstileWidget } from "./TurnstileWidget";
+import { getApiBase } from "@/lib/api";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+const API_BASE = getApiBase();
 
 type RoleOption = "PATIENT" | "DOCTOR";
 
@@ -57,9 +58,9 @@ export function SignupForm() {
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = "Invalid email format";
     if (!password) errors.password = "Password is required";
     else if (password.length < 8) errors.password = "Password must be at least 8 characters";
-    else if (!/[a-zA-Z]/.test(password)) errors.password = "Password must contain at least one letter";
-    else if (!/[0-9]/.test(password)) errors.password = "Password must contain at least one number";
-    if (!confirmPassword) errors.confirmPassword = "Confirm your password";
+    else if (!/[a-zA-Z]/.test(password)) errors.password = "Must contain letters";
+    else if (!/[0-9]/.test(password)) errors.password = "Must contain a number";
+    if (!confirmPassword) errors.confirmPassword = "Confirm password";
     else if (password !== confirmPassword) errors.confirmPassword = "Passwords do not match";
     if (!agreedToTerms) errors.terms = "You must agree to the terms";
     setFieldErrors(errors);
@@ -78,7 +79,6 @@ export function SignupForm() {
 
     setIsLoading(true);
     try {
-      // Fetch CSRF token first
       const csrfRes = await fetch(`${API_BASE}/auth/csrf-token`);
       const csrfData = await csrfRes.json();
       const csrfToken = csrfData.token;
@@ -114,11 +114,6 @@ export function SignupForm() {
     }
   };
 
-  const roles: { value: RoleOption; label: string; description: string; icon: React.ReactNode }[] = [
-    { value: "PATIENT", label: "Patient", description: "Access to consultations & AI triage", icon: <User size={20} /> },
-    { value: "DOCTOR", label: "Doctor", description: "Manage patients & appointments", icon: <Stethoscope size={20} /> },
-  ];
-
   const handleRoleSelect = (selectedRole: RoleOption) => {
     setRole(selectedRole);
     if (typeof window !== "undefined") {
@@ -127,98 +122,182 @@ export function SignupForm() {
   };
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
-      {/* Header */}
-      <div className="space-y-1">
-        <h2 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-[#F1F5F9]">Create your account</h2>
-        <p className="text-sm text-slate-500 dark:text-[#94A3B8] font-normal">Join CuraLink to get started</p>
+    <form onSubmit={handleSubmit} noValidate suppressHydrationWarning className="space-y-3">
+      {/* ── Segmented Top Switcher Tabs (Sign In / Create Account) ── */}
+      <div className="flex rounded-xl bg-slate-100 dark:bg-white/[0.06] p-1 border border-slate-200/70 dark:border-white/10">
+        <Link
+          href="/login"
+          className="flex-1 py-1.5 text-center text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors"
+        >
+          Sign In
+        </Link>
+        <div className="flex-1 rounded-lg bg-white dark:bg-[#006D77] py-1.5 text-center text-xs font-semibold text-[#0B1F33] dark:text-white shadow-xs">
+          Create Account
+        </div>
+      </div>
+
+      {/* Header - Compact */}
+      <div className="flex items-center gap-2.5 pt-0.5">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#006D77] to-[#83C5BE] text-white shadow-xs">
+          <UserPlus className="h-4 w-4" />
+        </div>
+        <div>
+          <h2 className="text-xl font-bold tracking-tight text-[#0B1F33] dark:text-white leading-tight">
+            Join CuraLink
+          </h2>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Select profile type to begin consultations or clinical practice
+          </p>
+        </div>
       </div>
 
       <AuthError message={error} />
 
-      {/* Role Selector — Compact Segmented Toggle */}
-      <div className="space-y-1">
-        <label className="text-xs font-semibold text-slate-700 dark:text-[#F1F5F9]">I am joining as a:</label>
-        <div className="flex rounded-lg border border-slate-200 dark:border-[#263049] bg-slate-50/50 dark:bg-[#1C2338] p-0.5">
-          {roles.map((r) => (
+      {/* Interactive Role Cards (Compact Side-by-Side) */}
+      <div className="grid grid-cols-2 gap-2">
+        {[
+          {
+            id: "PATIENT" as RoleOption,
+            label: "Patient",
+            subtitle: "Book consults & OPD visits",
+            icon: User,
+          },
+          {
+            id: "DOCTOR" as RoleOption,
+            label: "Doctor / Clinic",
+            subtitle: "Practice & e-Rx portal",
+            icon: Stethoscope,
+          },
+        ].map((r) => {
+          const active = role === r.id;
+          const Icon = r.icon;
+          return (
             <button
-              key={r.value}
+              key={r.id}
               type="button"
-              onClick={() => handleRoleSelect(r.value)}
-              className={`relative flex flex-1 items-center justify-center gap-2 rounded-md py-2 px-3 text-sm font-medium transition-all duration-150 focus:outline-none cursor-pointer ${
-                role === r.value
-                  ? "bg-white dark:bg-[#0F172A] text-teal-700 dark:text-teal-300 shadow-sm border border-teal-200/60 dark:border-teal-800/60"
-                  : "text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              onClick={() => handleRoleSelect(r.id)}
+              className={`flex items-center gap-2 rounded-xl border p-2 text-left transition-all cursor-pointer ${
+                active
+                  ? "border-[#006D77] dark:border-[#83C5BE] bg-[#006D77]/[0.08] dark:bg-[#83C5BE]/15 shadow-xs ring-1 ring-[#006D77]/30"
+                  : "border-slate-200/90 dark:border-white/10 bg-slate-50/60 dark:bg-white/[0.03] hover:border-slate-300 dark:hover:border-white/20"
               }`}
             >
-              <span className={role === r.value ? "text-teal-600 dark:text-teal-400" : "text-slate-400 dark:text-slate-500"}>{r.icon}</span>
-              <span>{r.label}</span>
-              {role === r.value && (
-                <span className="ml-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-teal-600 dark:bg-teal-500">
-                  <Check size={10} className="text-white" strokeWidth={3} />
-                </span>
-              )}
+              <div
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                  active
+                    ? "bg-[#006D77] text-white dark:bg-[#83C5BE] dark:text-[#0B1F33]"
+                    : "bg-slate-200/70 dark:bg-white/10 text-slate-500 dark:text-slate-400"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-[#0B1F33] dark:text-white truncate">
+                    {r.label}
+                  </span>
+                  {active && (
+                    <Check className="h-3 w-3 stroke-[3] text-[#006D77] dark:text-[#83C5BE]" />
+                  )}
+                </div>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                  {r.subtitle}
+                </p>
+              </div>
             </button>
-          ))}
-        </div>
+          );
+        })}
       </div>
 
-      {/* Google Signup with selected role */}
+      {/* Google Signup Button - Compact */}
       <GoogleAuthButton label="Sign up with Google" role={role} onError={setError} />
 
-      <div className="relative">
+      {/* Divider */}
+      <div className="relative my-0.5">
         <div className="absolute inset-0 flex items-center">
-          <div className="w-full border-t border-slate-200 dark:border-[#263049]" />
+          <div className="w-full border-t border-slate-200/80 dark:border-white/10" />
         </div>
-        <div className="relative flex justify-center text-sm">
-          <span className="bg-white dark:bg-[#151B2E] px-2 text-slate-500 dark:text-[#94A3B8]">Or continue with email</span>
+        <div className="relative flex justify-center text-[10px]">
+          <span className="bg-white dark:bg-[#071626] px-2 font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            or register with email
+          </span>
         </div>
       </div>
 
-      {/* Full Name */}
-      <div className="flex flex-col gap-1">
-        <label htmlFor="signup-name" className="text-xs font-semibold text-slate-700 dark:text-[#F1F5F9]">Full Name</label>
-        <input
-          id="signup-name"
-          type="text"
-          autoComplete="name"
-          placeholder="Dr. Jane Doe"
-          value={name}
-          onChange={(e) => { setName(e.target.value); clearFieldError("name"); }}
-          className={`w-full rounded-lg border bg-white dark:bg-[#0B1120] px-3.5 py-2 text-sm text-slate-900 dark:text-[#F1F5F9] transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-teal-500 dark:focus:border-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-500/20 ${
-            fieldErrors.name ? "border-red-300 dark:border-red-500" : "border-slate-200 dark:border-[#263049]"
-          }`}
-        />
-        {fieldErrors.name && <span className="text-xs text-red-600 font-medium">{fieldErrors.name}</span>}
+      {/* Row 1: Full Name & Email Address Side by Side */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        {/* Full Name */}
+        <div className="flex flex-col gap-1">
+          <label htmlFor="signup-name" className="text-xs font-semibold text-[#0B1F33] dark:text-slate-200">
+            Full Name
+          </label>
+          <div className="relative flex items-center">
+            <User className="absolute left-3 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+            <input
+              id="signup-name"
+              type="text"
+              autoComplete="name"
+              placeholder={role === "DOCTOR" ? "Dr. Sharma" : "Rahul Verma"}
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                clearFieldError("name");
+              }}
+              className={`w-full rounded-xl border bg-slate-50/70 dark:bg-white/[0.04] pl-8 pr-2.5 py-1.5 text-sm text-[#0B1F33] dark:text-white transition-all duration-150 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-[#0B1F33] focus:border-[#006D77] dark:focus:border-[#83C5BE] focus:outline-none focus:ring-2 focus:ring-[#006D77]/10 ${
+                fieldErrors.name
+                  ? "border-red-300 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500"
+                  : "border-slate-200/90 dark:border-white/10"
+              }`}
+            />
+          </div>
+          {fieldErrors.name && (
+            <span className="text-[11px] text-red-600 dark:text-red-400 font-medium">{fieldErrors.name}</span>
+          )}
+        </div>
+
+        {/* Email */}
+        <div className="flex flex-col gap-1">
+          <label htmlFor="signup-email" className="text-xs font-semibold text-[#0B1F33] dark:text-slate-200">
+            Email Address
+          </label>
+          <div className="relative flex items-center">
+            <Mail className="absolute left-3 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+            <input
+              id="signup-email"
+              type="email"
+              autoComplete="email"
+              placeholder="user@example.com"
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                clearFieldError("email");
+              }}
+              className={`w-full rounded-xl border bg-slate-50/70 dark:bg-white/[0.04] pl-8 pr-2.5 py-1.5 text-sm text-[#0B1F33] dark:text-white transition-all duration-150 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-[#0B1F33] focus:border-[#006D77] dark:focus:border-[#83C5BE] focus:outline-none focus:ring-2 focus:ring-[#006D77]/10 ${
+                fieldErrors.email
+                  ? "border-red-300 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500"
+                  : "border-slate-200/90 dark:border-white/10"
+              }`}
+            />
+          </div>
+          {fieldErrors.email && (
+            <span className="text-[11px] text-red-600 dark:text-red-400 font-medium">{fieldErrors.email}</span>
+          )}
+        </div>
       </div>
 
-      {/* Email */}
-      <div className="flex flex-col gap-1">
-        <label htmlFor="signup-email" className="text-xs font-semibold text-slate-700 dark:text-[#F1F5F9]">Email Address</label>
-        <input
-          id="signup-email"
-          type="email"
-          autoComplete="email"
-          placeholder="name@example.com"
-          value={email}
-          onChange={(e) => { setEmail(e.target.value); clearFieldError("email"); }}
-          className={`w-full rounded-lg border bg-white dark:bg-[#0B1120] px-3.5 py-2 text-sm text-slate-900 dark:text-[#F1F5F9] transition-colors placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-teal-500 dark:focus:border-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-500/20 ${
-            fieldErrors.email ? "border-red-300 dark:border-red-500" : "border-slate-200 dark:border-[#263049]"
-          }`}
-        />
-        {fieldErrors.email && <span className="text-xs text-red-600 font-medium">{fieldErrors.email}</span>}
-      </div>
-
-      {/* Password + Confirm Password — Side by Side */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      {/* Row 2: Password + Confirm Password Side by Side */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <div>
           <PasswordInput
             label="Password"
             id="signup-password"
             autoComplete="new-password"
-            placeholder="Min. 8 characters"
+            placeholder="Min. 8 chars"
             value={password}
-            onChange={(e) => { setPassword(e.target.value); clearFieldError("password"); }}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              clearFieldError("password");
+            }}
             error={fieldErrors.password}
           />
           <PasswordStrength password={password} />
@@ -229,28 +308,47 @@ export function SignupForm() {
           autoComplete="new-password"
           placeholder="Repeat password"
           value={confirmPassword}
-          onChange={(e) => { setConfirmPassword(e.target.value); clearFieldError("confirmPassword"); }}
+          onChange={(e) => {
+            setConfirmPassword(e.target.value);
+            clearFieldError("confirmPassword");
+          }}
           error={fieldErrors.confirmPassword}
         />
       </div>
 
-      {/* Terms */}
-      <label className="flex items-start gap-2.5 cursor-pointer group select-none">
+      {/* Terms & Privacy checkbox - Compact */}
+      <label className="flex items-center gap-2 cursor-pointer group select-none pt-0.5">
         <input
           type="checkbox"
           checked={agreedToTerms}
-          onChange={(e) => { setAgreedToTerms(e.target.checked); clearFieldError("terms"); }}
-          className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-teal-600 focus:ring-teal-500 cursor-pointer mt-0.5"
+          onChange={(e) => {
+            setAgreedToTerms(e.target.checked);
+            clearFieldError("terms");
+          }}
+          className="h-3.5 w-3.5 rounded border-slate-300 dark:border-slate-600 text-[#006D77] focus:ring-[#006D77] cursor-pointer"
         />
-        <span className={`text-xs leading-relaxed ${fieldErrors.terms ? "text-red-600" : "text-slate-500 dark:text-[#94A3B8]"}`}>
+        <span
+          className={`text-[11px] leading-tight ${
+            fieldErrors.terms ? "text-red-600 dark:text-red-400" : "text-slate-500 dark:text-slate-400"
+          }`}
+        >
           I agree to CuraLink&apos;s{" "}
-          <Link href="/terms-of-service" target="_self" className="font-semibold text-teal-600 dark:text-teal-400 hover:underline">Terms of Service</Link> and{" "}
-          <Link href="/privacy-policy" target="_self" className="font-semibold text-teal-600 dark:text-teal-400 hover:underline">Privacy Policy</Link>
+          <Link href="/terms-of-service" target="_self" className="font-semibold text-[#006D77] dark:text-[#83C5BE] hover:underline">
+            Terms
+          </Link>{" "}
+          &amp;{" "}
+          <Link href="/privacy-policy" target="_self" className="font-semibold text-[#006D77] dark:text-[#83C5BE] hover:underline">
+            Privacy Policy
+          </Link>
         </span>
       </label>
-      {fieldErrors.terms && <span className="text-xs text-red-600 font-medium -mt-2 block">{fieldErrors.terms}</span>}
+      {fieldErrors.terms && (
+        <span className="text-[11px] text-red-600 dark:text-red-400 font-medium -mt-1 block">
+          {fieldErrors.terms}
+        </span>
+      )}
 
-      {/* Cloudflare Turnstile Bot Protection */}
+      {/* Cloudflare Turnstile Bot Protection - Compact */}
       <TurnstileWidget
         action="signup"
         onVerify={handleTurnstileVerify}
@@ -258,32 +356,24 @@ export function SignupForm() {
         onError={handleTurnstileExpire}
       />
 
-      {/* Submit */}
+      {/* Submit Button - Compact Height (h-10) */}
       <button
         type="submit"
         disabled={isLoading}
-        className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#006D77] hover:bg-[#00565e] dark:bg-[#006D77] dark:hover:bg-[#00565e] text-sm font-semibold text-white shadow-md shadow-[#006D77]/20 border border-[#83C5BE]/30 transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[#83C5BE]/40 focus:ring-offset-2 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+        className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#006D77] to-[#00545C] hover:from-[#005860] hover:to-[#00474F] text-sm font-semibold text-white shadow-sm shadow-[#006D77]/25 transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[#006D77]/25 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
       >
         {isLoading ? (
           <>
-            <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-            </svg>
-            <span>Creating your account...</span>
+            <Loader2 className="h-4 w-4 animate-spin text-white" />
+            <span>Creating account...</span>
           </>
         ) : (
-          "Create account"
+          <>
+            <span>Create Account</span>
+            <ArrowRight className="h-4 w-4" />
+          </>
         )}
       </button>
-
-      {/* Login link */}
-      <p className="text-center text-sm text-slate-500 dark:text-[#94A3B8]">
-        Already have an account?{" "}
-        <Link href="/login" target="_self" className="font-semibold text-teal-600 dark:text-teal-400 hover:text-teal-700 dark:hover:text-teal-300 transition-colors">
-          Log in
-        </Link>
-      </p>
     </form>
   );
 }

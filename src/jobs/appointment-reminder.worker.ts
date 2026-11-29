@@ -1,40 +1,52 @@
 import prisma from '../lib/prisma';
 import { emailService } from '../services/email/email.service';
+import { DEFAULT_APP_TIMEZONE, zonedTimeToUtc } from '../utils/timezone';
+
+export type ReminderLeadType = '24H' | '2H' | '1H' | '30M' | '15M' | '5M';
+
+export const DEFAULT_REMINDER_LEADS: ReminderLeadType[] = ['24H', '2H', '1H', '30M', '15M', '5M'];
+
+interface LeadWindow {
+  type: ReminderLeadType;
+  minMinutes: number;
+  maxMinutes: number;
+}
+
+const LEAD_WINDOWS: LeadWindow[] = [
+  { type: '24H', minMinutes: 22 * 60, maxMinutes: 25 * 60 },
+  { type: '2H', minMinutes: 105, maxMinutes: 135 },
+  { type: '1H', minMinutes: 50, maxMinutes: 70 },
+  { type: '30M', minMinutes: 25, maxMinutes: 35 },
+  { type: '15M', minMinutes: 12, maxMinutes: 18 },
+  { type: '5M', minMinutes: 1, maxMinutes: 7 },
+];
 
 /**
- * Parses appointment date ('YYYY-MM-DD') and time ('HH:MM AM/PM') into a Date object.
+ * Parses appointment date ('YYYY-MM-DD') and time ('HH:MM AM/PM') into a UTC Date object
+ * using the appointment's configured IANA timezone (default Asia/Kolkata).
  */
-export function parseAppointmentDateTime(dateStr: string, timeStr: string): Date | null {
+export function parseAppointmentDateTime(
+  dateStr: string,
+  timeStr: string,
+  timezone = DEFAULT_APP_TIMEZONE
+): Date | null {
   try {
-    const [year, month, day] = dateStr.split('-').map(Number);
-    const match = timeStr.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
-    if (!match) return null;
-
-    let hours = parseInt(match[1], 10);
-    const minutes = parseInt(match[2], 10);
-    const modifier = match[3]?.toUpperCase();
-
-    if (modifier === 'PM' && hours < 12) hours += 12;
-    if (modifier === 'AM' && hours === 12) hours = 0;
-
-    const aptDate = new Date(year, month - 1, day, hours, minutes, 0, 0);
-    return isNaN(aptDate.getTime()) ? null : aptDate;
+    return zonedTimeToUtc(dateStr, timeStr, timezone || DEFAULT_APP_TIMEZONE);
   } catch {
     return null;
   }
 }
 
 /**
- * Worker that processes and dispatches scheduled appointment reminders.
- * Idempotently checks appointment_reminders table to prevent duplicate delivery.
+ * Worker that processes and dispatches multi-stage appointment reminders (24H, 2H, 1H, 30M, 15M, 5M).
+ * Idempotently tracks dispatches in appointment_reminders to prevent duplicates.
  */
 export class AppointmentReminderWorker {
   private timer: NodeJS.Timeout | null = null;
   private isProcessing = false;
 
-  start(intervalMs = 10 * 60 * 1000) { // default 10 minutes
-    console.log('⏰ [AppointmentReminderWorker] Initialized and active.');
-    // Run initial scan shortly after startup
+  start(intervalMs = 60 * 1000) { // default 1 minute for accurate 30M/15M/5M timing alerts
+    console.log('⏰ [AppointmentReminderWorker] Initialized (1m precision sweep: 24H, 2H, 1H, 30M, 15M, 5M).');
     setTimeout(() => this.processReminders().catch((err) => console.error('[AppointmentReminderWorker] Initial scan error:', err)), 5000);
     this.timer = setInterval(() => this.processReminders().catch((err) => console.error('[AppointmentReminderWorker] Interval error:', err)), intervalMs);
   }
@@ -46,18 +58,42 @@ export class AppointmentReminderWorker {
     }
   }
 
+  private async getUserEnabledLeads(userId: string): Promise<Set<ReminderLeadType> | null> {
+    try {
+      const latestPref = await prisma.auditLog.findFirst({
+        where: { userId, action: 'NOTIFICATION_PREFERENCES' },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!latestPref?.metadata) return new Set(DEFAULT_REMINDER_LEADS);
+
+      const parsed = JSON.parse(latestPref.metadata);
+      if (parsed.emailReminders === false) {
+        return null;
+      }
+      if (Array.isArray(parsed.leadTimings)) {
+        return new Set(
+          parsed.leadTimings.filter((t: string): t is ReminderLeadType =>
+            DEFAULT_REMINDER_LEADS.includes(t as ReminderLeadType)
+          )
+        );
+      }
+      return new Set(DEFAULT_REMINDER_LEADS);
+    } catch {
+      return new Set(DEFAULT_REMINDER_LEADS);
+    }
+  }
+
   async processReminders() {
     if (this.isProcessing) return;
     this.isProcessing = true;
 
     try {
       const now = new Date();
-      // Lookahead window: up to 26 hours in the future
-      const futureWindow = new Date(now.getTime() + 26 * 60 * 60 * 1000);
-      const todayStr = now.toISOString().split('T')[0];
-      const tomorrowStr = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+      const todayStr = now.toLocaleDateString('en-CA', { timeZone: DEFAULT_APP_TIMEZONE });
+      const tomorrowStr = new Date(now.getTime() + 24 * 60 * 60 * 1000).toLocaleDateString('en-CA', {
+        timeZone: DEFAULT_APP_TIMEZONE,
+      });
 
-      // Find all confirmed appointments today and tomorrow
       const appointments = await prisma.appointment.findMany({
         where: {
           status: 'CONFIRMED',
@@ -69,20 +105,21 @@ export class AppointmentReminderWorker {
       });
 
       for (const apt of appointments) {
-        const aptDateTime = parseAppointmentDateTime(apt.date, apt.time);
+        const aptDateTime =
+          apt.scheduledAt || parseAppointmentDateTime(apt.date, apt.time, apt.timezone || DEFAULT_APP_TIMEZONE);
         if (!aptDateTime) continue;
 
-        const diffMs = aptDateTime.getTime() - now.getTime();
-        const diffHours = diffMs / (1000 * 60 * 60);
+        const diffMinutes = (aptDateTime.getTime() - now.getTime()) / (1000 * 60);
+        if (diffMinutes <= 0) continue;
 
-        // 1. Check 24-Hour Reminder (Between 23h and 25h away)
-        if (diffHours > 0 && diffHours <= 25 && diffHours >= 22) {
-          await this.dispatchReminder(apt.id, '24H', aptDateTime);
-        }
+        const enabledLeads = await this.getUserEnabledLeads(apt.userId);
+        if (!enabledLeads || enabledLeads.size === 0) continue;
 
-        // 2. Check 1-Hour Reminder (Between 0.5h and 1.5h away)
-        if (diffHours > 0 && diffHours <= 1.5) {
-          await this.dispatchReminder(apt.id, '1H', aptDateTime);
+        for (const win of LEAD_WINDOWS) {
+          if (!enabledLeads.has(win.type)) continue;
+          if (diffMinutes >= win.minMinutes && diffMinutes <= win.maxMinutes) {
+            await this.dispatchReminder(apt.id, win.type, aptDateTime);
+          }
         }
       }
     } catch (err: any) {
@@ -92,8 +129,7 @@ export class AppointmentReminderWorker {
     }
   }
 
-  private async dispatchReminder(appointmentId: string, reminderType: '24H' | '1H', aptDateTime: Date) {
-    // Atomically claim reminder to avoid race conditions across cluster/instances
+  private async dispatchReminder(appointmentId: string, reminderType: ReminderLeadType, aptDateTime: Date) {
     try {
       const existing = await prisma.appointmentReminder.findUnique({
         where: {
@@ -105,11 +141,9 @@ export class AppointmentReminderWorker {
       });
 
       if (existing) {
-        // Already recorded/sent
         return;
       }
 
-      // Create reminder record in PENDING state
       const reminder = await prisma.appointmentReminder.create({
         data: {
           appointmentId,
@@ -119,10 +153,8 @@ export class AppointmentReminderWorker {
         },
       });
 
-      // Send the email notifications
       await emailService.sendAppointmentReminderEmail(appointmentId, reminderType);
 
-      // Mark as SENT
       await prisma.appointmentReminder.update({
         where: { id: reminder.id },
         data: {
@@ -131,10 +163,9 @@ export class AppointmentReminderWorker {
         },
       });
 
-      console.log(`[AppointmentReminderWorker] 📧 Dispatched ${reminderType} reminder for appointment ${appointmentId}`);
+      console.log(`[AppointmentReminderWorker] Dispatched ${reminderType} reminder for appointment ${appointmentId}`);
     } catch (err: any) {
       if (err?.code === 'P2002') {
-        // Unique constraint conflict - another worker handled it concurrently
         return;
       }
       console.error(`[AppointmentReminderWorker] Failed to dispatch ${reminderType} reminder for ${appointmentId}:`, err?.message || err);

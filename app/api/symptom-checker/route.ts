@@ -19,8 +19,12 @@ You MUST return a valid JSON object matching this EXACT structure:
   "urgencyLevel": "LOW" | "MEDIUM" | "HIGH",
   "triageCategory": "GREEN" | "YELLOW" | "RED",
   "summary": "Empathetic, clinically accurate summary tailored specifically to the patient's inputs",
+  "recommendedSpecialist": "Single clear medical specialty name (e.g. Cardiologist, General Physician, Dermatologist, Orthopedic Specialist)",
   "possibleCauses": ["Specific Cause 1", "Specific Cause 2", "Specific Cause 3"],
   "recommendedAction": "Actionable next steps for the user",
+  "redFlagsToWatch": ["Warning sign requiring urgent ER visit"],
+  "selfCareTips": ["Safe non-prescription supportive measure"],
+  "questionsForDoctor": ["Useful question to ask during consultation"],
   "suggestBooking": true or false
 }
 
@@ -94,6 +98,54 @@ function parseGeminiJson(text: string): Partial<SymptomAnalysis> | null {
       }
     }
     return null;
+  }
+}
+
+/**
+ * Queries Express verified doctors catalog (returns [] if unavailable — never fabricates doctors).
+ */
+async function fetchMatchingVerifiedDoctors(recommendedSpecialist: string, symptomText: string) {
+  try {
+    const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 1500);
+    const res = await fetch(`${apiBase}/doctors/verified`, {
+      method: "GET",
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    if (!res.ok) return [];
+    const payload = await res.json();
+    const docs: any[] = Array.isArray(payload?.data) ? payload.data : [];
+    if (docs.length === 0) return [];
+
+    const tokens = `${recommendedSpecialist} ${symptomText}`
+      .toLowerCase()
+      .split(/[^a-z]+/)
+      .filter((w) => w.length >= 4);
+
+    const scored = docs.map((d) => {
+      const spec = (d.specialty || d.specialization || "").toLowerCase();
+      let score = 0;
+      for (const t of tokens) {
+        if (spec.includes(t)) score += 3;
+      }
+      if (spec.includes("general") || spec.includes("internal")) score += 1;
+      return { d, score };
+    });
+    scored.sort((a, b) => b.score - a.score || (b.d.experienceYears || 0) - (a.d.experienceYears || 0));
+
+    return scored.slice(0, 3).map(({ d }) => ({
+      id: d.id,
+      name: d.name || "Verified Clinician",
+      specialization: d.specialty || d.specialization || "Consultation",
+      experienceYears: Number(d.experienceYears || 0),
+      consultationFee: Number(d.consultationFee || 0),
+      consultationModes: Array.isArray(d.consultationModes) ? d.consultationModes : ["VIDEO"],
+      city: d.city || null,
+    }));
+  } catch {
+    return [];
   }
 }
 
@@ -260,9 +312,14 @@ export async function POST(req: Request) {
       console.log(
         `[Symptom Checker API] 🚨 EMERGENCY short-circuit in ${elapsed}ms: ${emergencyResult.summary}`
       );
+      const matchedDoctors = await fetchMatchingVerifiedDoctors(
+        emergencyResult.recommendedSpecialist || "Emergency Medicine",
+        latestMessage
+      );
       return new Response(
         JSON.stringify({
           ...emergencyResult,
+          matchedDoctors,
           responseTimeMs: elapsed,
         }),
         {
@@ -308,15 +365,26 @@ export async function POST(req: Request) {
         `[Symptom Checker API] ✅ Analysis complete in ${elapsed}ms | Model: ${modelUsed} (${attempts} attempts) | Urgency: ${parsed.urgencyLevel} (${parsed.triageCategory})`
       );
 
-      const mlPrediction = await fetchMLUrgency(latestMessage);
+      const [mlPrediction, matchedDoctors] = await Promise.all([
+        fetchMLUrgency(latestMessage),
+        fetchMatchingVerifiedDoctors(
+          parsed.recommendedSpecialist || "General Physician",
+          latestMessage
+        ),
+      ]);
 
       const analysis: SymptomAnalysis = {
         urgencyLevel: (parsed.urgencyLevel as SymptomAnalysis["urgencyLevel"]) || "LOW",
         triageCategory: (parsed.triageCategory as SymptomAnalysis["triageCategory"]) || "GREEN",
         summary: parsed.summary || "Assessment complete.",
+        recommendedSpecialist: parsed.recommendedSpecialist || "General Physician",
         possibleCauses: parsed.possibleCauses || [],
         recommendedAction:
           parsed.recommendedAction || "Monitor your symptoms.",
+        redFlagsToWatch: Array.isArray(parsed.redFlagsToWatch) ? parsed.redFlagsToWatch : [],
+        selfCareTips: Array.isArray(parsed.selfCareTips) ? parsed.selfCareTips : [],
+        questionsForDoctor: Array.isArray(parsed.questionsForDoctor) ? parsed.questionsForDoctor : [],
+        matchedDoctors,
         suggestBooking: parsed.suggestBooking ?? false,
         disclaimer: DISCLAIMER,
         isEmergency: false,

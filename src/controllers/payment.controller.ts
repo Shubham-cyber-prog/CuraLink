@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { paymentService } from '../services/payment.service';
+import { upipayService } from '../services/upipay.service';
 import { createOrderSchema, verifyPaymentSchema } from '../validators/payment.validator';
 import { auditService, AuditAction } from '../services/audit.service';
 
@@ -94,6 +95,80 @@ export class PaymentController {
       res.status(200).json({
         success: true,
         message: 'Payment completed and appointment confirmed!',
+        data: result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Generate dynamic NPCI fixed-amount UPI QR & mobile intent links via UPIPay SDK
+   */
+  async createUPIPayQR(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user!.id;
+      const { appointmentId } = req.body || {};
+
+      if (!appointmentId || typeof appointmentId !== 'string') {
+        res.status(400).json({ success: false, message: 'Appointment ID is required.' });
+        return;
+      }
+
+      const qrData = await upipayService.generateAppointmentQR(userId, appointmentId);
+
+      await auditService.logAction(
+        AuditAction.CREATE,
+        userId,
+        'UPIPayQR',
+        qrData.orderId,
+        req.ip,
+        req.headers['user-agent'],
+        { amount: qrData.amount, appointmentId }
+      );
+
+      res.status(200).json({
+        success: true,
+        message: 'Zero-commission UPI QR generated successfully via UPIPay',
+        data: qrData,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Authoritatively verify UPI payment status via UPIPay SDK & confirm appointment
+   */
+  async verifyUPIPay(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user!.id;
+      const { appointmentId, utr, upiId } = req.body || {};
+
+      if (!appointmentId || typeof appointmentId !== 'string') {
+        res.status(400).json({ success: false, message: 'Appointment ID is required.' });
+        return;
+      }
+
+      const result = await upipayService.verifyUPIPayment(userId, {
+        appointmentId,
+        utr: typeof utr === 'string' ? utr.trim() : undefined,
+        upiId: typeof upiId === 'string' ? upiId.trim() : undefined,
+      });
+
+      await auditService.logAction(
+        AuditAction.UPDATE,
+        userId,
+        'UPIPayVerify',
+        result.receipt.transactionId,
+        req.ip,
+        req.headers['user-agent'],
+        { orderId: result.receipt.orderId, amount: result.receipt.amount }
+      );
+
+      res.status(200).json({
+        success: true,
+        message: 'UPI payment verified successfully and appointment confirmed!',
         data: result,
       });
     } catch (error) {

@@ -1,5 +1,6 @@
 import prisma from '../lib/prisma';
-import { videoService } from './video.service';
+import { videoService, IceServerConfig } from './video.service';
+import { signalingService } from './signaling.service';
 import { auditService, AuditAction } from './audit.service';
 import { ForbiddenError, NotFoundError, BadRequestError } from '../utils/errors';
 
@@ -8,6 +9,11 @@ export interface ConsultationRoomResponse {
   roomName: string;
   roomUrl: string;
   token: string;
+  provider: 'CURALINK_WEBRTC';
+  wsPath: string;
+  iceServers: IceServerConfig[];
+  userName?: string;
+  patientName?: string;
   isDoctor: boolean;
   doctor?: {
     id: string;
@@ -180,11 +186,25 @@ export class ConsultationService {
       }
     }
 
+    const userName = isDoctor ? doctorInfo.name : (appointment.user?.name || 'Patient');
+    const wsToken = signalingService.generateRoomToken({
+      id: userId,
+      email: appointment.user?.email || '',
+      role: userRole,
+      name: userName,
+      appointmentId,
+    });
+
     return {
       appointmentId,
       roomName,
       roomUrl,
-      token: '',
+      token: wsToken,
+      provider: 'CURALINK_WEBRTC',
+      wsPath: '/ws/consultation',
+      iceServers: videoService.getIceServers(),
+      userName,
+      patientName: appointment.user?.name || 'Patient',
       isDoctor,
       doctor: doctorInfo,
       appointment: {

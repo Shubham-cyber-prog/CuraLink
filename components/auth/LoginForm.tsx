@@ -3,7 +3,7 @@
 import React, { useState, useCallback, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ShieldCheck, Lock, Loader2, ArrowRight, Fingerprint, ArrowLeft, KeyRound } from "lucide-react";
+import { ShieldCheck, Lock, Loader2, ArrowRight, Fingerprint, ArrowLeft, KeyRound, Mail, Sparkles } from "lucide-react";
 import { PasswordInput } from "./PasswordInput";
 import { AuthError } from "./AuthError";
 import { GoogleAuthButton } from "./GoogleAuthButton";
@@ -14,8 +14,9 @@ import {
   verifyPlatformBiometric,
   type StoredBiometricCredential,
 } from "@/lib/webauthn";
+import { getApiBase } from "@/lib/api";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+const API_BASE = getApiBase();
 
 interface LoginFormProps {
   onSuccess?: (user: Record<string, unknown>, token: string) => void;
@@ -97,12 +98,10 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
     setError(null);
     if (!validate()) return;
 
-    // In production enforce token; in dev TurnstileWidget auto-verifies
     const tokenToSend = turnstileToken || "dev_bypass_token";
 
     setIsLoading(true);
     try {
-      // Fetch CSRF token first
       let csrfToken = "";
       try {
         const csrfRes = await fetch(`${API_BASE}/auth/csrf-token`);
@@ -242,16 +241,16 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
 
   if (twoFaChallenge) {
     return (
-      <form onSubmit={handleVerifyTwoFactor} noValidate className="space-y-5">
-        <div className="space-y-2">
-          <div className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-[#006D77]/10 dark:bg-[#83C5BE]/15 border border-[#006D77]/20 text-[#006D77] dark:text-[#83C5BE]">
-            <KeyRound className="h-5 w-5" />
+      <form onSubmit={handleVerifyTwoFactor} noValidate suppressHydrationWarning className="space-y-4">
+        <div className="space-y-1.5">
+          <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#006D77]/10 dark:bg-[#83C5BE]/15 border border-[#006D77]/20 text-[#006D77] dark:text-[#83C5BE]">
+            <KeyRound className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-[#F1F5F9]">
+            <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-[#F1F5F9]">
               Two-Factor Verification
             </h2>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Enter the 6-digit code from your authenticator app for{" "}
               <span className="font-semibold text-slate-700 dark:text-slate-200">{twoFaChallenge.email}</span>
             </p>
@@ -260,7 +259,7 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
 
         <AuthError message={error} />
 
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-1">
           <label htmlFor="login-2fa-code" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
             Authenticator Code (or 8-character Backup Code)
           </label>
@@ -272,14 +271,14 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
             placeholder="000000"
             value={twoFaCode}
             onChange={(e) => setTwoFaCode(e.target.value)}
-            className="w-full rounded-xl border border-slate-200 dark:border-[#263049] bg-slate-50/50 dark:bg-[#0B1120] px-4 py-3 text-center font-mono text-lg tracking-[0.28em] text-slate-900 dark:text-[#F1F5F9] focus:bg-white dark:focus:bg-[#0B1120] focus:border-[#006D77] dark:focus:border-[#83C5BE] focus:outline-none focus:ring-2 focus:ring-[#006D77]/20"
+            className="w-full rounded-xl border border-slate-200 dark:border-[#263049] bg-slate-50/50 dark:bg-[#0B1120] px-4 py-2.5 text-center font-mono text-base tracking-[0.25em] text-slate-900 dark:text-[#F1F5F9] focus:bg-white dark:focus:bg-[#0B1120] focus:border-[#006D77] dark:focus:border-[#83C5BE] focus:outline-none focus:ring-2 focus:ring-[#006D77]/20"
           />
         </div>
 
         <button
           type="submit"
           disabled={isVerifying2FA}
-          className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#006D77] hover:bg-[#00565e] text-sm font-semibold text-white shadow-md shadow-[#006D77]/20 transition-all cursor-pointer disabled:opacity-60"
+          className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#006D77] hover:bg-[#00565e] text-sm font-semibold text-white shadow-sm transition-all cursor-pointer disabled:opacity-60"
         >
           {isVerifying2FA ? (
             <>
@@ -311,124 +310,154 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-5">
-      {/* Header */}
-      <div className="space-y-2">
-        <div className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-teal-50 dark:bg-teal-950/60 border border-teal-100 dark:border-teal-900/40 text-[#085041] dark:text-teal-400 shadow-2xs mb-0.5">
-          <Lock className="h-5 w-5" />
+    <form onSubmit={handleSubmit} noValidate suppressHydrationWarning className="space-y-3.5">
+      {/* ── Segmented Top Switcher Tabs (Sign In / Create Account) ── */}
+      <div className="flex rounded-xl bg-slate-100 dark:bg-white/[0.06] p-1 border border-slate-200/70 dark:border-white/10">
+        <div className="flex-1 rounded-lg bg-white dark:bg-[#006D77] py-1.5 text-center text-xs font-semibold text-[#0B1F33] dark:text-white shadow-xs">
+          Sign In
+        </div>
+        <Link
+          href="/register"
+          className="flex-1 py-1.5 text-center text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors"
+        >
+          Create Account
+        </Link>
+      </div>
+
+      {/* Header - Compact */}
+      <div className="flex items-center gap-2.5 pt-0.5">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#006D77] to-[#83C5BE] text-white shadow-xs">
+          <Lock className="h-4 w-4" />
         </div>
         <div>
-          <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-[#F1F5F9]">Welcome back</h2>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">Sign in to your verified CuraLink account</p>
+          <h2 className="text-xl font-bold tracking-tight text-[#0B1F33] dark:text-white leading-tight">
+            Welcome back
+          </h2>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Sign in to access consultations &amp; records
+          </p>
         </div>
       </div>
 
       <AuthError message={error} />
 
-      {/* Single, Clean Google Login */}
+      {/* Google Login - Compact */}
       <GoogleAuthButton
         label="Continue with Google"
         onError={setError}
         onSuccess={(user, token) => finishLogin(user, token)}
       />
 
-      {/* Real Fingerprint / Biometric One-Tap Sign-In (Android Fingerprint, Touch ID, Face ID, Windows Hello) */}
+      {/* Real Fingerprint / Biometric One-Tap Sign-In */}
       {storedBiometric && (
         <button
           type="button"
           onClick={handleBiometricLogin}
           disabled={isBiometricLoading}
-          className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#006D77]/30 bg-[#006D77]/[0.06] hover:bg-[#006D77]/[0.12] dark:border-[#83C5BE]/30 dark:bg-[#83C5BE]/10 dark:hover:bg-[#83C5BE]/15 px-4 py-3 text-sm font-semibold text-[#006D77] dark:text-[#83C5BE] transition-all cursor-pointer disabled:opacity-60"
+          className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#006D77]/30 bg-[#006D77]/[0.06] hover:bg-[#006D77]/[0.12] dark:border-[#83C5BE]/30 dark:bg-[#83C5BE]/10 dark:hover:bg-[#83C5BE]/15 px-3 py-2 text-xs font-semibold text-[#006D77] dark:text-[#83C5BE] transition-all cursor-pointer disabled:opacity-60 shadow-xs"
         >
           {isBiometricLoading ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
-            <Fingerprint className="h-5 w-5" />
+            <Fingerprint className="h-4 w-4" />
           )}
           <span className="truncate">
             {isBiometricLoading
               ? "Verifying Fingerprint..."
-              : `Sign in with Fingerprint (${storedBiometric.name || storedBiometric.email})`}
+              : `One-Touch Sign In (${storedBiometric.name || storedBiometric.email})`}
           </span>
         </button>
       )}
       {!storedBiometric && biometricSupported && (
-        <p className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
-          <Fingerprint className="h-3.5 w-3.5 text-[#006D77] dark:text-[#83C5BE]" />
-          <span>Fingerprint &amp; Passkey sign-in available in Settings &rarr; Security after login</span>
+        <p className="flex items-center justify-center gap-1.5 text-[10px] text-slate-400 dark:text-slate-500">
+          <Fingerprint className="h-3 w-3 text-[#006D77] dark:text-[#83C5BE]" />
+          <span>Fingerprint &amp; Passkey available in Settings &rarr; Security</span>
         </p>
       )}
 
-      {/* Refined Divider */}
-      <div className="relative my-2">
+      {/* Divider - Compact */}
+      <div className="relative my-1">
         <div className="absolute inset-0 flex items-center">
-          <div className="w-full border-t border-slate-200 dark:border-[#263049]" />
+          <div className="w-full border-t border-slate-200/80 dark:border-white/10" />
         </div>
-        <div className="relative flex justify-center text-xs">
-          <span className="bg-white dark:bg-[#111726] px-3 font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
-            or continue with email
+        <div className="relative flex justify-center text-[10px]">
+          <span className="bg-white dark:bg-[#071626] px-2.5 font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            or sign in with email
           </span>
         </div>
       </div>
 
       {/* Email Input */}
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor="login-email" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+      <div className="flex flex-col gap-1">
+        <label htmlFor="login-email" className="text-xs font-semibold text-[#0B1F33] dark:text-slate-200">
           Email Address
         </label>
-        <input
-          id="login-email"
-          type="email"
-          autoComplete="email"
-          placeholder="doctor@hospital.org or patient@example.com"
-          value={email}
-          onChange={(e) => { setEmail(e.target.value); setFieldErrors((p) => ({ ...p, email: "" })); }}
-          className={`w-full rounded-xl border bg-slate-50/50 dark:bg-[#0B1120] px-3.5 py-2.5 text-sm text-slate-900 dark:text-[#F1F5F9] transition-all duration-150 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-[#0B1120] focus:border-[#0F9D8C] dark:focus:border-teal-400 focus:outline-none focus:ring-2 focus:ring-[#0F9D8C]/20 ${
-            fieldErrors.email ? "border-red-300 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500" : "border-slate-200 dark:border-[#263049]"
-          }`}
-        />
+        <div className="relative flex items-center">
+          <Mail className="absolute left-3.5 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+          <input
+            id="login-email"
+            type="email"
+            autoComplete="email"
+            placeholder="doctor@hospital.org or patient@example.com"
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              setFieldErrors((p) => ({ ...p, email: "" }));
+            }}
+            className={`w-full rounded-xl border bg-slate-50/70 dark:bg-white/[0.04] pl-9 pr-3.5 py-2 text-sm text-[#0B1F33] dark:text-white transition-all duration-150 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-[#0B1F33] focus:border-[#006D77] dark:focus:border-[#83C5BE] focus:outline-none focus:ring-2 focus:ring-[#006D77]/10 ${
+              fieldErrors.email
+                ? "border-red-300 dark:border-red-500 focus:ring-red-500/20 focus:border-red-500"
+                : "border-slate-200/90 dark:border-white/10"
+            }`}
+          />
+        </div>
         {fieldErrors.email && (
           <span className="text-xs text-red-600 dark:text-red-400 font-medium">{fieldErrors.email}</span>
         )}
       </div>
 
-      {/* Password Input */}
-      <div className="space-y-1">
+      {/* Password Input + Forgot Link in one group */}
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center justify-between">
+          <label htmlFor="login-password" className="text-xs font-semibold text-[#0B1F33] dark:text-slate-200">
+            Password
+          </label>
+          <Link
+            href="/forgot-password"
+            className="text-[11px] font-semibold text-[#006D77] dark:text-[#83C5BE] hover:underline transition-colors"
+          >
+            Forgot password?
+          </Link>
+        </div>
         <PasswordInput
-          label="Password"
+          label=""
           id="login-password"
-          autoComplete="current-password"
-          placeholder="Enter your secure password"
+          placeholder="Enter your password"
           value={password}
-          onChange={(e) => { setPassword(e.target.value); setFieldErrors((p) => ({ ...p, password: "" })); }}
+          onChange={(e) => {
+            setPassword(e.target.value);
+            setFieldErrors((p) => ({ ...p, password: "" }));
+          }}
           error={fieldErrors.password}
         />
       </div>
 
-      {/* Remember Me & Forgot Password Row */}
+      {/* Remember Me */}
       <div className="flex items-center justify-between pt-0.5">
         <label className="flex items-center gap-2 cursor-pointer select-none group">
           <input
             type="checkbox"
             checked={rememberMe}
             onChange={(e) => setRememberMe(e.target.checked)}
-            className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-[#085041] dark:text-teal-500 focus:ring-[#085041] cursor-pointer"
+            className="h-3.5 w-3.5 rounded border-slate-300 dark:border-slate-600 text-[#006D77] focus:ring-[#006D77] cursor-pointer"
           />
           <span className="text-xs text-slate-600 dark:text-slate-300 group-hover:text-slate-900 dark:group-hover:text-white transition-colors">
             Remember me
           </span>
         </label>
-
-        <Link
-          href="/forgot-password"
-          target="_self"
-          className="text-xs font-semibold text-[#006D77] dark:text-[#83C5BE] hover:text-[#00565e] dark:hover:text-teal-300 transition-colors"
-        >
-          Forgot password?
-        </Link>
       </div>
 
-      {/* Bot Verification / Security Badge */}
+      {/* Cloudflare Turnstile Bot Protection - Compact */}
       <TurnstileWidget
         action="login"
         onVerify={handleTurnstileVerify}
@@ -436,16 +465,16 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
         onError={handleTurnstileExpire}
       />
 
-      {/* Primary Submit Button */}
+      {/* Submit Button - Compact Height (h-10) */}
       <button
         type="submit"
         disabled={isLoading}
-        className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#006D77] hover:bg-[#00565e] dark:bg-[#006D77] dark:hover:bg-[#00565e] text-sm font-semibold text-white shadow-md shadow-[#006D77]/20 border border-[#83C5BE]/30 transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[#83C5BE]/40 focus:ring-offset-2 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+        className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#006D77] to-[#00545C] hover:from-[#005860] hover:to-[#00474F] text-sm font-semibold text-white shadow-sm shadow-[#006D77]/25 transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[#006D77]/25 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
       >
         {isLoading ? (
           <>
             <Loader2 className="h-4 w-4 animate-spin text-white" />
-            <span>Signing you in...</span>
+            <span>Signing in...</span>
           </>
         ) : (
           <>
@@ -455,8 +484,8 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
         )}
       </button>
 
-      {/* Sign Up Link */}
-      <div className="pt-2 text-center space-y-2 border-t border-slate-100 dark:border-[#263049]">
+      {/* Sign Up Link & Practice Portal Quick Notice */}
+      <div className="pt-2 text-center space-y-1.5 border-t border-slate-100 dark:border-white/10">
         <p className="text-xs text-slate-500 dark:text-slate-400">
           Don&apos;t have an account yet?{" "}
           <Link
@@ -468,8 +497,8 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
           </Link>
         </p>
 
-        <p className="text-[11px] text-slate-400 dark:text-slate-500">
-          Doctor or Clinician? Sign in above to automatically load your Practice Portal.
+        <p className="text-[10px] text-slate-400 dark:text-slate-500">
+          🏥 Doctor or Clinician? Sign in above to automatically open your Doctor Dashboard.
         </p>
       </div>
     </form>

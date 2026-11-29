@@ -16,19 +16,17 @@ if (sentryDsn) {
 
 import app from './app';
 import { env } from './config/env';
+import { initConsultationWebSocketServer } from './lib/consultation-ws';
 
-const HOST = process.env.HOST;
-const server = HOST
-  ? app.listen(env.PORT, HOST, () => {
-      console.log(`🚀 CuraLink Auth Server listening on ${HOST}:${env.PORT} in ${env.NODE_ENV} mode`);
-      console.log(`🤖 GEMINI_API_KEY: ${process.env.GEMINI_API_KEY?.trim() ? 'Present ✅' : 'Missing ❌'}`);
-      console.log(`🤖 GEMINI_MODEL: ${process.env.GEMINI_MODEL?.trim() || '(default: gemini-3.6-flash)'}`);
-    })
-  : app.listen(env.PORT, () => {
-      console.log(`🚀 CuraLink Auth Server listening on port ${env.PORT} (IPv4 + IPv6 dual-stack) in ${env.NODE_ENV} mode`);
-      console.log(`🤖 GEMINI_API_KEY: ${process.env.GEMINI_API_KEY?.trim() ? 'Present ✅' : 'Missing ❌'}`);
-      console.log(`🤖 GEMINI_MODEL: ${process.env.GEMINI_MODEL?.trim() || '(default: gemini-3.6-flash)'}`);
-    });
+const HOST = process.env.HOST || '0.0.0.0';
+const server = app.listen(env.PORT, HOST, () => {
+  console.log(`🚀 CuraLink Auth Server listening on ${HOST}:${env.PORT} (all interfaces) in ${env.NODE_ENV} mode`);
+  console.log(`📹 CuraLink Native WebRTC Signaling WS active at /ws/consultation`);
+  console.log(`🤖 GEMINI_API_KEY: ${process.env.GEMINI_API_KEY?.trim() ? 'Present ✅' : 'Missing ❌'}`);
+  console.log(`🤖 GEMINI_MODEL: ${process.env.GEMINI_MODEL?.trim() || '(default: gemini-3.6-flash)'}`);
+});
+
+const consultationWss = initConsultationWebSocketServer(server);
 
 import prisma from './lib/prisma';
 import { appointmentReminderWorker } from './jobs/appointment-reminder.worker';
@@ -43,6 +41,9 @@ async function gracefulShutdown(signal: string) {
   console.log(`\n🛑 ${signal} received: closing CuraLink HTTP server...`);
 
   appointmentReminderWorker.stop();
+  try {
+    consultationWss.close();
+  } catch {}
 
   server.close(async () => {
     console.log('✅ HTTP server closed. Disconnecting database connections...');

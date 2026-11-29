@@ -19,6 +19,8 @@ import {
   appointmentCancelledTemplate,
   appointmentRescheduledTemplate,
   appointmentReminderTemplate,
+  appointmentPaymentReceiptTemplate,
+  doctorPaymentCreditTemplate,
 } from './templates/appointment.templates';
 
 export class EmailService {
@@ -222,7 +224,11 @@ export class EmailService {
     const frontendUrl = this.getFrontendUrl();
     const doctorName = apt.doctor.user.name;
     const patientName = apt.user.name;
-    const mode = apt.doctor.consultationModes?.[0] || 'VIDEO';
+    const isOffline = apt.roomName?.startsWith('IN_PERSON');
+    const mode = isOffline ? 'IN_PERSON' : (apt.doctor.consultationModes?.[0] || 'VIDEO');
+    const opdToken = apt.roomName?.startsWith('IN_PERSON:') ? apt.roomName.replace('IN_PERSON:', '') : undefined;
+    const hospitalName = apt.doctor.city ? `${apt.doctor.city} Super Speciality Hospital` : 'CuraLink Partner Hospital';
+    const clinicAddress = apt.doctor.city ? `OPD Block, ${apt.doctor.city}` : 'Main OPD Complex, Ground Floor';
 
     // 1. Patient Confirmation
     const patientTpl = appointmentBookedPatientTemplate({
@@ -235,6 +241,9 @@ export class EmailService {
       status: apt.status,
       detailsUrl: `${frontendUrl}/appointments`,
       videoInstructions: mode === 'VIDEO',
+      hospitalName,
+      clinicAddress,
+      opdToken,
     });
 
     await resendClient.sendEmail({
@@ -266,6 +275,85 @@ export class EmailService {
       eventType: 'APPOINTMENT_BOOKED_DOCTOR',
       recipientId: apt.doctor.userId,
       idempotencyKey: `apt_booked_doc_${apt.id}`,
+    });
+  }
+
+  /**
+   * When payment succeeds: Send instant itemized payment receipt to patient & credit notice to doctor
+   */
+  async sendPaymentReceiptEmail(
+    appointmentId: string,
+    paymentDetails: {
+      amount: number;
+      method: string;
+      transactionId: string;
+      orderId?: string;
+      currency?: string;
+    }
+  ) {
+    const apt = await this.loadAppointment(appointmentId);
+    if (!apt || !apt.user || !apt.doctor?.user) return;
+
+    const frontendUrl = this.getFrontendUrl();
+    const doctorName = apt.doctor.user.name;
+    const patientName = apt.user.name;
+    const isOffline = apt.roomName?.startsWith('IN_PERSON');
+    const mode = isOffline ? 'IN_PERSON' : 'VIDEO';
+    const opdToken = apt.roomName?.startsWith('IN_PERSON:') ? apt.roomName.replace('IN_PERSON:', '') : undefined;
+    const hospitalName = apt.doctor.city ? `${apt.doctor.city} Super Speciality Hospital` : 'CuraLink Partner Hospital';
+    const clinicAddress = apt.doctor.city ? `OPD Block, ${apt.doctor.city}` : 'Main OPD Complex, Ground Floor';
+    const currency = paymentDetails.currency || 'INR';
+
+    // 1. Patient Payment Receipt Email
+    const patientTpl = appointmentPaymentReceiptTemplate({
+      patientName,
+      doctorName,
+      specialty: apt.doctor.specialization,
+      date: apt.date,
+      time: apt.time,
+      mode,
+      amount: paymentDetails.amount,
+      currency,
+      paymentMethod: paymentDetails.method,
+      receiptId: paymentDetails.orderId || `RCPT-${apt.id.slice(0, 8)}`,
+      transactionId: paymentDetails.transactionId,
+      detailsUrl: isOffline ? `${frontendUrl}/appointments` : `${frontendUrl}/consultation/${apt.id}`,
+      hospitalName,
+      clinicAddress,
+      opdToken,
+    });
+
+    await resendClient.sendEmail({
+      to: apt.user.email,
+      subject: patientTpl.subject,
+      html: patientTpl.html,
+      text: patientTpl.text,
+      eventType: 'PAYMENT_RECEIPT_PATIENT',
+      recipientId: apt.user.id,
+      idempotencyKey: `pay_rcpt_pat_${apt.id}_${paymentDetails.transactionId}`,
+    });
+
+    // 2. Doctor Payment Credit Notification Email
+    const doctorTpl = doctorPaymentCreditTemplate({
+      doctorName,
+      patientName,
+      date: apt.date,
+      time: apt.time,
+      mode,
+      amount: paymentDetails.amount,
+      currency,
+      transactionId: paymentDetails.transactionId,
+      dashboardUrl: `${frontendUrl}/doctor-dashboard/earnings`,
+    });
+
+    await resendClient.sendEmail({
+      to: apt.doctor.user.email,
+      subject: doctorTpl.subject,
+      html: doctorTpl.html,
+      text: doctorTpl.text,
+      eventType: 'PAYMENT_CREDIT_DOCTOR',
+      recipientId: apt.doctor.userId,
+      idempotencyKey: `pay_credit_doc_${apt.id}_${paymentDetails.transactionId}`,
     });
   }
 
@@ -421,16 +509,28 @@ export class EmailService {
   }
 
   /**
-   * Send Appointment Reminder (e.g. 24 hours or 1 hour prior)
+   * Send Appointment Reminder (e.g. 24H, 2H, 1H, 30M, 15M, or 5M prior)
    */
-  async sendAppointmentReminderEmail(appointmentId: string, reminderType: '24H' | '1H') {
+  async sendAppointmentReminderEmail(
+    appointmentId: string,
+    reminderType: '24H' | '2H' | '1H' | '30M' | '15M' | '5M'
+  ) {
     const apt = await this.loadAppointment(appointmentId);
     if (!apt || !apt.user || !apt.doctor?.user || apt.status !== 'CONFIRMED') return;
 
     const frontendUrl = this.getFrontendUrl();
     const doctorName = apt.doctor.user.name;
     const patientName = apt.user.name;
-    const hours = reminderType === '24H' ? 24 : 1;
+    const leadMap: Record<string, { hours: number; label: string }> = {
+      '24H': { hours: 24, label: '24 hours' },
+      '2H': { hours: 2, label: '2 hours' },
+      '1H': { hours: 1, label: '1 hour' },
+      '30M': { hours: 0.5, label: '30 minutes' },
+      '15M': { hours: 0.25, label: '15 minutes' },
+      '5M': { hours: 0.08, label: '5 minutes' },
+    };
+    const leadInfo = leadMap[reminderType] || { hours: 1, label: '1 hour' };
+    const hours = leadInfo.hours;
     const mode = apt.doctor.consultationModes?.[0] || 'VIDEO';
 
     // 1. Patient Reminder
@@ -442,6 +542,7 @@ export class EmailService {
       time: apt.time,
       mode,
       hoursUntil: hours,
+      leadTimeLabel: leadInfo.label,
       detailsUrl: `${frontendUrl}/consultation/${apt.id}`,
       videoInstructions: mode === 'VIDEO',
     });
@@ -465,6 +566,7 @@ export class EmailService {
       time: apt.time,
       mode,
       hoursUntil: hours,
+      leadTimeLabel: leadInfo.label,
       detailsUrl: `${frontendUrl}/consultation/${apt.id}`,
       videoInstructions: mode === 'VIDEO',
     });

@@ -12,4 +12,3 @@ export const getMessagesQuerySchema = z.object({
 
 export type SendMessageInput = z.infer<typeof sendMessageSchema>;
 export type GetMessagesQueryInput = z.infer<typeof getMessagesQuerySchema>;
-

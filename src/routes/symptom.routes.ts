@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { mlServiceClient } from '../services/ml-service.client';
 import { authenticate } from '../middleware/auth.middleware';
+import prisma from '../lib/prisma';
 
 const router = Router();
 
@@ -13,6 +14,54 @@ interface AnalysisResult {
   recommendedSpecialist: string;
   possibleCauses: string[];
   recommendedAction: string;
+  redFlagsToWatch?: string[];
+  selfCareTips?: string[];
+  questionsForDoctor?: string[];
+}
+
+async function findMatchingVerifiedDoctors(recommendedSpecialist: string, symptoms: string) {
+  try {
+    const approvedDocs = await prisma.doctorProfile.findMany({
+      where: { verificationStatus: 'APPROVED' },
+      include: {
+        user: { select: { id: true, name: true } },
+      },
+      orderBy: [{ experienceYears: 'desc' }, { updatedAt: 'desc' }],
+      take: 30,
+    });
+
+    if (approvedDocs.length === 0) return [];
+
+    const queryTokens = `${recommendedSpecialist} ${symptoms}`
+      .toLowerCase()
+      .split(/[^a-z]+/)
+      .filter((w) => w.length >= 4);
+
+    const scored = approvedDocs.map((doc) => {
+      const spec = (doc.specialization || '').toLowerCase();
+      let score = 0;
+      for (const token of queryTokens) {
+        if (spec.includes(token)) score += 3;
+      }
+      if (spec.includes('general') || spec.includes('internal')) score += 1;
+      return { doc, score };
+    });
+
+    scored.sort((a, b) => b.score - a.score || b.doc.experienceYears - a.doc.experienceYears);
+
+    return scored.slice(0, 3).map(({ doc }) => ({
+      id: doc.userId,
+      name: doc.user.name,
+      specialization: doc.specialization,
+      experienceYears: doc.experienceYears,
+      consultationFee: doc.consultationFee,
+      consultationModes: doc.consultationModes,
+      city: doc.city || null,
+    }));
+  } catch (err) {
+    console.warn('[Express Symptom Route] Failed to match verified doctors:', err);
+    return [];
+  }
 }
 
 interface SymptomUserTracker {
@@ -109,7 +158,10 @@ Analyze the following patient symptoms and return a strictly valid JSON object m
   "summary": string,
   "recommendedSpecialist": string,
   "possibleCauses": string[],
-  "recommendedAction": string
+  "recommendedAction": string,
+  "redFlagsToWatch": string[],
+  "selfCareTips": string[],
+  "questionsForDoctor": string[]
 }
 
 Clinical classification & behavior rules:
@@ -205,11 +257,24 @@ const handleSymptomAnalysis = async (req: Request, res: Response) => {
     const emergency = checkEmergencyKeywords(symptoms);
     if (emergency) {
       console.log(`[Express Symptom Route] 🚨 EMERGENCY short-circuit triggered: ${emergency.summary}`);
-      const mlPrediction = await mlServiceClient.predictUrgency(symptoms);
+      const [mlPrediction, matchedDoctors] = await Promise.all([
+        mlServiceClient.predictUrgency(symptoms),
+        findMatchingVerifiedDoctors(emergency.recommendedSpecialist, symptoms),
+      ]);
       res.status(200).json({
         success: true,
         data: {
           ...emergency,
+          redFlagsToWatch: [
+            'Loss of consciousness, fainting, or sudden weakness on one side of body',
+            'Worsening chest tightness radiating to arm, neck, or jaw',
+            'Severe shortness of breath or inability to speak full sentences',
+          ],
+          selfCareTips: [],
+          questionsForDoctor: [
+            'What immediate stabilization measures should I follow until emergency responders arrive?',
+          ],
+          matchedDoctors,
           urgencyLevel: 'EMERGENCY',
           mlPrediction: mlPrediction ? {
             urgencyLevel: mlPrediction.urgencyLevel,
@@ -322,13 +387,20 @@ const handleSymptomAnalysis = async (req: Request, res: Response) => {
       return;
     }
 
-    // Fetch ML classification
-    const mlPrediction = await mlServiceClient.predictUrgency(symptoms);
+    // Fetch ML classification & matching verified PostgreSQL doctors in parallel
+    const [mlPrediction, matchedDoctors] = await Promise.all([
+      mlServiceClient.predictUrgency(symptoms),
+      findMatchingVerifiedDoctors(parsedResult.recommendedSpecialist || 'General Physician', symptoms),
+    ]);
 
     res.status(200).json({
       success: true,
       data: {
         ...parsedResult,
+        redFlagsToWatch: Array.isArray(parsedResult.redFlagsToWatch) ? parsedResult.redFlagsToWatch : [],
+        selfCareTips: Array.isArray(parsedResult.selfCareTips) ? parsedResult.selfCareTips : [],
+        questionsForDoctor: Array.isArray(parsedResult.questionsForDoctor) ? parsedResult.questionsForDoctor : [],
+        matchedDoctors,
         urgencyLevel: (parsedResult.severity?.toUpperCase() === 'EMERGENCY' || parsedResult.triageCategory === 'RED')
           ? 'EMERGENCY'
           : (parsedResult.severity?.toUpperCase() === 'MODERATE' || parsedResult.triageCategory === 'YELLOW')

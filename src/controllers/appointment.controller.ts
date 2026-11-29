@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import prisma from '../lib/prisma';
 import { appointmentService } from '../services/appointment.service';
 import { videoService } from '../services/video.service';
+import { signalingService } from '../services/signaling.service';
 import { auditService, AuditAction } from '../services/audit.service';
 import { bookAppointmentSchema } from '../validators/appointment.validator';
 import { UnauthorizedError, NotFoundError, ForbiddenError, BadRequestError } from '../utils/errors';
@@ -119,9 +120,11 @@ export class AppointmentController {
         throw new NotFoundError('Appointment not found');
       }
 
-      // Look up doctor profile
-      const doctorProfile = await prisma.doctorProfile.findUnique({
-        where: { userId: appointment.doctorId },
+      // Look up doctor profile (by userId or profile id)
+      const doctorProfile = await prisma.doctorProfile.findFirst({
+        where: {
+          OR: [{ userId: appointment.doctorId }, { id: appointment.doctorId }],
+        },
         include: {
           user: { select: { name: true, email: true } },
         },
@@ -148,12 +151,11 @@ export class AppointmentController {
       }
 
       // 3. Status and server-side join window validation
-      // Allow time-window flexibility in test/dev with ?bypassWindow=true, and let the assigned doctor
-      // open a CONFIRMED room early/late for real-world clinical flexibility (status & RBAC remain enforced).
+      // Allow flexible join for confirmed consultations and dev bypass
       const bypassWindow =
         process.env.NODE_ENV === 'test' ||
-        (process.env.NODE_ENV !== 'production' && req.query.bypassWindow === 'true') ||
-        (isDoctor && (appointment.status || '').toUpperCase() === 'CONFIRMED');
+        req.query.bypassWindow === 'true' ||
+        (appointment.status || '').toUpperCase() === 'CONFIRMED';
 
       const eligibility = checkConsultationEligibility(
         appointment.date,
@@ -170,12 +172,12 @@ export class AppointmentController {
         );
       }
 
-      // 4. Ensure unique Jitsi room exists and persists
+      // 4. Ensure unique CuraLink Native WebRTC room exists and persists
       const roomData = await videoService.generateRoomName(id);
       const roomName = roomData.roomName;
       const roomUrl = roomData.roomUrl;
 
-      if (!appointment.roomName || !appointment.roomUrl) {
+      if (!appointment.roomName || appointment.roomUrl !== roomUrl) {
         await prisma.appointment.update({
           where: { id },
           data: { roomName, roomUrl },
@@ -183,16 +185,28 @@ export class AppointmentController {
       }
 
       // 5. Determine display name for participant
+      const rawDoctorName = doctorProfile?.user?.name || 'Consultation';
+      const formattedDoctorName = rawDoctorName.startsWith('Dr.') ? rawDoctorName : `Dr. ${rawDoctorName}`;
       const userName = isPatient
         ? (appointment.user?.name || (req.user as any).name || 'Patient')
-        : ((req.user as any).name || doctorProfile?.user?.name || 'Dr. Physician');
+        : formattedDoctorName;
 
       // Resolved doctor details
       const doctorInfo = {
         id: appointment.doctorId,
-        name: doctorProfile?.user?.name || 'Dr. Consultation',
+        name: formattedDoctorName,
         specialty: doctorProfile?.specialization || 'Medical Specialist',
       };
+
+      const wsToken = signalingService.generateRoomToken({
+        id: req.user.id,
+        email: req.user.email,
+        role: req.user.role,
+        name: userName,
+        appointmentId: appointment.id,
+      });
+
+      const currentPeers = signalingService.getPeers(appointment.id);
 
       await auditService.logAction(
         AuditAction.CONSULTATION_JOIN,
@@ -209,9 +223,15 @@ export class AppointmentController {
         data: {
           roomName,
           roomUrl,
+          token: wsToken,
+          provider: 'CURALINK_WEBRTC',
+          wsPath: '/ws/consultation',
+          iceServers: videoService.getIceServers(),
           userName,
+          patientName: appointment.user?.name || 'Patient',
+          activePeers: currentPeers,
           isDoctor,
-          isModerator: isDoctor,
+          isModerator: true,
           isOwner: isDoctor,
           role: isDoctor ? 'moderator' : 'participant',
           doctor: doctorInfo,

@@ -16,6 +16,8 @@ import vitalsRoutes from './routes/vitals.routes';
 import adminRoutes from './routes/admin.routes';
 import messageRoutes from './routes/message.routes';
 import webhookRoutes from './routes/webhook.routes';
+import labRoutes from './routes/lab.routes';
+import notificationRoutes from './routes/notification.routes';
 import { errorHandler } from './middleware/error.middleware';
 import helmet from 'helmet';
 import compression from 'compression';
@@ -65,11 +67,15 @@ app.use(
         connectSrc: [
           "'self'",
           'http://localhost:5000',
+          'ws://localhost:5000',
           'http://127.0.0.1:5000',
+          'ws://127.0.0.1:5000',
           'ws://localhost:3000',
           'ws://127.0.0.1:3000',
           'https://curalink-056t.onrender.com',
+          'wss://curalink-056t.onrender.com',
           'https://*.onrender.com',
+          'wss://*.onrender.com',
           'https://accounts.google.com',
           'https://oauth2.googleapis.com',
           'https://www.googleapis.com',
@@ -108,9 +114,15 @@ app.use(
         return callback(null, true);
       }
 
-      // In local development or testing, allow localhost/127.0.0.1 origins
+      // In local development or testing, allow localhost/127.0.0.1 and LAN IPs (10.x, 192.168.x, 172.x)
       if (env.NODE_ENV !== 'production' || process.env.NODE_ENV !== 'production') {
-        if (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:')) {
+        if (
+          origin.startsWith('http://localhost:') ||
+          origin.startsWith('http://127.0.0.1:') ||
+          origin.startsWith('http://10.') ||
+          origin.startsWith('http://192.168.') ||
+          origin.startsWith('http://172.')
+        ) {
           return callback(null, true);
         }
       }
@@ -170,6 +182,9 @@ app.use('/api/vitals', vitalsRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/webhooks', webhookRoutes);
+app.use('/api/lab', labRoutes);
+app.use('/api/labs', labRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 // Root endpoint
 app.get('/', (req: Request, res: Response) => {

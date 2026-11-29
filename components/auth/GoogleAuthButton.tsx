@@ -4,6 +4,7 @@ import { useGoogleLogin } from "@react-oauth/google";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { getApiBase } from "@/lib/api";
 
 interface GoogleAuthButtonProps {
   label?: string;
@@ -15,7 +16,7 @@ interface GoogleAuthButtonProps {
 export function GoogleAuthButton({ label = "Continue with Google", role, onError, onSuccess }: GoogleAuthButtonProps) {
   const [isLoading, setIsLoading] = useState(false);
   const router = useRouter();
-  const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+  const API_BASE = getApiBase();
 
   const login = useGoogleLogin({
     onSuccess: async (tokenResponse) => {
@@ -111,15 +112,15 @@ export function GoogleAuthButton({ label = "Continue with Google", role, onError
     <Button
       variant="outline"
       type="button"
-      className="w-full h-11 relative rounded-xl border border-slate-200 dark:border-[#263049] bg-white dark:bg-[#0B1120] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#151B2E] font-medium text-sm transition-all duration-150 shadow-xs hover:border-slate-300 dark:hover:border-slate-700"
+      className="w-full h-9.5 relative rounded-xl border border-slate-200/90 dark:border-white/10 bg-white/80 dark:bg-white/[0.03] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.08] font-medium text-xs transition-all duration-150 shadow-2xs hover:border-slate-300 dark:hover:border-white/20 cursor-pointer"
       onClick={() => login()}
       disabled={isLoading}
     >
-      <div className="flex items-center justify-center gap-2.5">
+      <div className="flex items-center justify-center gap-2">
         {isLoading ? (
-          <div className="h-4 w-4 animate-spin rounded-full border-2 border-teal-600 border-t-transparent" />
+          <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-teal-600 border-t-transparent" />
         ) : (
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" className="w-4 h-4 shrink-0">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" className="w-3.5 h-3.5 shrink-0">
             <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
             <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
             <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />

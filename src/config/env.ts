@@ -61,6 +61,16 @@ const envSchema = z.object({
     : z.string().default('dev_razorpay_secret_key'),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
 
+  // UPIPay Zero-Commission Open-Source UPI Gateway
+  UPIPAY_VPA: z.string().default('curalink.health@okaxis'),
+  UPIPAY_MERCHANT_NAME: z.string().default('CuraLink Healthcare'),
+  UPIPAY_PROVIDER: z.enum(['phonepe', 'paytm']).optional(),
+  PHONEPE_MERCHANT_ID: z.string().optional(),
+  PHONEPE_SALT_KEY: z.string().optional(),
+  PHONEPE_SALT_INDEX: z.string().optional(),
+  PAYTM_MERCHANT_ID: z.string().optional(),
+  PAYTM_MERCHANT_KEY: z.string().optional(),
+
   // Real Email Notifications (Resend)
   EMAIL_API_KEY: z.string().optional(),
   EMAIL_FROM_ADDRESS: z.string().optional(),

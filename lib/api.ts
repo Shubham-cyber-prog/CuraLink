@@ -4,7 +4,17 @@
  * credentials: "include", and standardized error handling.
  */
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+export function getApiBase(): string {
+  if (typeof window !== "undefined") {
+    const hostname = window.location.hostname;
+    if (hostname && hostname !== "localhost" && hostname !== "127.0.0.1") {
+      return `http://${hostname}:5000/api`;
+    }
+  }
+  return process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+}
+
+const API_BASE = getApiBase();
 
 export function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;

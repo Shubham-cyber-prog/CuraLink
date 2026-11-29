@@ -34,18 +34,18 @@ export function PasswordStrength({ password = "" }: PasswordStrengthProps) {
   const strength = getStrength();
 
   return (
-    <div className="mt-2 w-full space-y-1.5 animate-fadeIn">
-      <div className="flex justify-between items-center text-xs font-medium">
-        <span className="text-slate-500">Password Strength:</span>
+    <div className="mt-1 w-full space-y-1">
+      <div className="flex justify-between items-center text-[10px] font-medium">
+        <span className="text-slate-400">Strength:</span>
         <span className={
-          strength.label === "Weak" ? "text-red-600" :
-          strength.label === "Fair" ? "text-amber-600" :
-          strength.label === "Good" ? "text-teal-600" : "text-emerald-600"
+          strength.label === "Weak" ? "text-red-600 dark:text-red-400 font-semibold" :
+          strength.label === "Fair" ? "text-amber-600 dark:text-amber-400 font-semibold" :
+          strength.label === "Good" ? "text-teal-600 dark:text-teal-400 font-semibold" : "text-emerald-600 dark:text-emerald-400 font-semibold"
         }>
           {strength.label}
         </span>
       </div>
-      <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+      <div className="h-1 w-full bg-slate-100 dark:bg-white/10 rounded-full overflow-hidden">
         <div className={`h-full rounded-full transition-all duration-300 ${strength.color} ${strength.width}`} />
       </div>
     </div>

@@ -31,9 +31,10 @@ import {
   formatDoctorName,
   getDoctorAvatar,
   getTodayIST,
-  getTomorrowIST,
 } from "@/lib/clinical-formatters";
 import { PaymentReceipt } from "@/components/payments/PaymentCheckoutModal";
+import { UPIPayCheckout } from "@/components/payments/UPIPayCheckout";
+import { ClinicalReceipt } from "@/components/payments/ClinicalReceipt";
 
 const UPI_APPS = [
   { label: "Google Pay", suffix: "@okaxis" },
@@ -70,10 +71,19 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
   const [selectedDate, setSelectedDate] = useState<string>(queryDate || "");
   const [selectedTime, setSelectedTime] = useState<string>(queryTime || "");
   const [patientNote, setPatientNote] = useState("");
+  const [liveDayAvailability, setLiveDayAvailability] = useState<{
+    slots: string[];
+    allSlots: string[];
+    bookedSlots: string[];
+    slotDurationMinutes: number;
+    isBlockedOrClosed: boolean;
+    vacationMode: boolean;
+  } | null>(null);
+  const [isLoadingSlots, setIsLoadingSlots] = useState(false);
 
   // Payment method state
   const [paymentMethod, setPaymentMethod] = useState<"UPI" | "CARD" | "NETBANKING">("UPI");
-  const [upiId, setUpiId] = useState("subham@okaxis");
+  const [upiId, setUpiId] = useState("");
   const [cardNumber, setCardNumber] = useState("");
   const [cardHolder, setCardHolder] = useState("");
   const [cardExpiry, setCardExpiry] = useState("");
@@ -110,8 +120,8 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
             const firstTimes = firstSlot.slots || firstSlot.times || [];
             if (firstTimes[0]) setSelectedTime(firstTimes[0]);
           } else if (!queryDate) {
-            setSelectedDate(getTomorrowIST());
-            setSelectedTime("10:30 AM");
+            setSelectedDate(getTodayIST());
+            setSelectedTime("");
           }
         }
       } catch (err) {
@@ -128,6 +138,44 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
     };
   }, [id, queryDate, queryTime, router]);
 
+  useEffect(() => {
+    if (!id || !selectedDate) return;
+    let active = true;
+    const loadDateAvailability = async () => {
+      setIsLoadingSlots(true);
+      try {
+        const res = await api.get(
+          `/doctors/${id}/availability?date=${encodeURIComponent(selectedDate)}&timezone=Asia/Kolkata`
+        );
+        if (active && res?.success && res.data) {
+          const d = res.data;
+          setLiveDayAvailability({
+            slots: Array.isArray(d.slots) ? d.slots : [],
+            allSlots: Array.isArray(d.allSlots) ? d.allSlots : Array.isArray(d.slots) ? d.slots : [],
+            bookedSlots: Array.isArray(d.bookedSlots) ? d.bookedSlots : [],
+            slotDurationMinutes: d.slotDurationMinutes || 30,
+            isBlockedOrClosed: Boolean(d.isBlockedOrClosed),
+            vacationMode: Boolean(d.vacationMode),
+          });
+          setSelectedTime((prev) => {
+            const open: string[] = Array.isArray(d.slots) ? d.slots : [];
+            if (prev && open.includes(prev)) return prev;
+            if (queryDate === selectedDate && queryTime && open.includes(queryTime)) return queryTime;
+            return open[0] || "";
+          });
+        }
+      } catch {
+        if (active) setLiveDayAvailability(null);
+      } finally {
+        if (active) setIsLoadingSlots(false);
+      }
+    };
+    loadDateAvailability();
+    return () => {
+      active = false;
+    };
+  }, [id, selectedDate, queryDate, queryTime]);
+
   const formatCardNumber = (val: string) => {
     const digits = val.replace(/\D/g, "").slice(0, 16);
     return digits.replace(/(\d{4})(?=\d)/g, "$1 ");
@@ -137,6 +185,27 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
     const digits = val.replace(/\D/g, "").slice(0, 4);
     if (digits.length >= 3) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
     return digits;
+  };
+
+  const ensureAppointmentCreated = async (): Promise<string> => {
+    if (createdAppointmentId) return createdAppointmentId;
+    if (!doctor || !selectedDate || !selectedTime) {
+      throw new Error("Please select both a date and time slot first.");
+    }
+    const bookRes = await api.post("/appointments/book", {
+      doctorId: doctor.id,
+      date: selectedDate,
+      time: selectedTime,
+      note: patientNote.trim() || undefined,
+      type: consultationMode === "video" ? "VIDEO" : "IN_PERSON",
+    });
+
+    if (!bookRes?.success || !bookRes.data?.id) {
+      throw new Error(bookRes?.message || "Failed to book appointment slot.");
+    }
+    const apptId = bookRes.data.id;
+    setCreatedAppointmentId(apptId);
+    return apptId;
   };
 
   const handleBookAndPay = async (payNow: boolean) => {
@@ -245,6 +314,27 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
   const docAvatar = getDoctorAvatar(docName, doctor.photoUrl);
   const fee = doctor.consultationFee || 500;
 
+  if (isSuccess && paymentReceipt) {
+    return (
+      <div className="mx-auto max-w-2xl py-8">
+        <ClinicalReceipt
+          receipt={{
+            ...paymentReceipt,
+            appointmentId: createdAppointmentId || undefined,
+            doctorName: docName,
+            doctorSpecialty: doctor.specialty || doctor.specialization,
+            medicalLicenseNumber: doctor.medicalLicenseNumber,
+            hospitalName: doctor.hospitalName || "Apollo Multi-Speciality Hospital",
+            clinicAddress: doctor.clinicAddress || "New Delhi OPD Campus",
+            date: selectedDate,
+            time: selectedTime,
+            consultationType: consultationMode === "video" ? "Encrypted HD Telehealth Video" : "Hospital OPD Walk-in",
+          }}
+        />
+      </div>
+    );
+  }
+
   if (isSuccess) {
     return (
       <div className="mx-auto max-w-xl py-10">
@@ -255,64 +345,54 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
 
           <div>
             <h2 className="font-serif text-3xl text-[#0B1F33] dark:text-white">
-              {paymentReceipt ? "Payment Successful & Confirmed" : "Appointment Requested"}
+              Appointment Requested
             </h2>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Your consultation with <strong className="text-[#0B1F33] dark:text-white">{docName}</strong> is scheduled for{" "}
+              Your consultation with <strong className="text-[#0B1F33] dark:text-white">{docName}</strong> is reserved for{" "}
               <strong className="text-[#006D77] dark:text-[#83C5BE]">{formatDateIST(selectedDate)}</strong> at{" "}
               <strong className="text-[#006D77] dark:text-[#83C5BE]">{selectedTime} IST</strong>.
             </p>
           </div>
 
-          {paymentReceipt && (
-            <div className="rounded-2xl bg-[#F4F7F8] dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/[0.08] p-4 text-left text-xs space-y-2">
+          {/* OPD Hospital Walk-in Pass for in-person appointments */}
+          {consultationMode === "in-person" && (
+            <div className="rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 p-4 text-left text-xs space-y-2">
+              <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-300 font-bold text-sm">
+                <Building2 className="h-4 w-4 text-emerald-600" />
+                <span>Hospital OPD Walk-in Pass</span>
+              </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Transaction ID</span>
-                <span className="font-mono font-semibold text-[#006D77] dark:text-[#83C5BE]">
-                  {paymentReceipt.transactionId}
+                <span className="text-slate-500">Hospital / Facility</span>
+                <span className="font-semibold text-[#0B1F33] dark:text-white">
+                  {doctor.hospitalName || "Apollo Multi-Speciality Hospital"}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Payment Method</span>
+                <span className="text-slate-500">Counter / Location</span>
                 <span className="font-medium text-[#0B1F33] dark:text-white">
-                  {paymentReceipt.method} ({paymentReceipt.methodDetail})
+                  {doctor.clinicAddress || `OPD Counter 2, Ground Floor`}
                 </span>
               </div>
-              <div className="flex justify-between pt-2 border-t border-slate-200/70 dark:border-white/[0.08] text-sm">
-                <span className="font-semibold text-[#0B1F33] dark:text-white">Amount Paid</span>
-                <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                  ₹{paymentReceipt.amount} INR
+              <div className="flex justify-between pt-1 border-t border-emerald-200/70 dark:border-emerald-800/40">
+                <span className="text-slate-500 font-semibold">OPD Walk-in Token</span>
+                <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-900/60 px-2 py-0.5 rounded">
+                  #OPD-{createdAppointmentId ? createdAppointmentId.slice(-4).toUpperCase() : "WALKIN"}
                 </span>
               </div>
             </div>
           )}
 
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            You chose &quot;Pay Later&quot;. You can complete payment at any time from your Appointments dashboard.
+          </p>
+
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-            {paymentReceipt && createdAppointmentId && (
-              <Link
-                href={`/consultation/${createdAppointmentId}`}
-                className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-[#006D77] hover:bg-[#005860] text-sm font-medium text-white shadow-sm"
-              >
-                <Video className="h-4 w-4" />
-                <span>Join Video Room</span>
-              </Link>
-            )}
             <Link
               href="/appointments"
-              className="inline-flex items-center h-10 px-5 rounded-full bg-[#0B1F33] hover:bg-[#132E47] dark:bg-white/10 text-sm font-medium text-white"
+              className="inline-flex items-center h-10 px-6 rounded-full bg-[#006D77] hover:bg-[#005860] text-sm font-medium text-white shadow-sm"
             >
-              View Appointments
+              Go to Appointments
             </Link>
-            {paymentReceipt && (
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 h-10 px-4 rounded-full border border-slate-200 dark:border-white/[0.12] text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer"
-              >
-                <Printer className="h-4 w-4" />
-                <span>Print Receipt</span>
-              </button>
-            )}
           </div>
         </div>
       </div>
@@ -363,13 +443,12 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                   setStep(s.num as 1 | 2 | 3);
                 }
               }}
-              className={`text-left px-4 py-2.5 rounded-full border text-xs font-semibold transition-all cursor-pointer ${
-                step === s.num
+              className={`text-left px-4 py-2.5 rounded-full border text-xs font-semibold transition-all cursor-pointer ${step === s.num
                   ? "border-[#006D77] bg-[#006D77] text-white shadow-xs"
                   : step > s.num
-                  ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300"
-                  : "border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0B1F33] text-slate-400"
-              }`}
+                    ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300"
+                    : "border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0B1F33] text-slate-400"
+                }`}
             >
               {s.title}
             </button>
@@ -423,11 +502,10 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                 <button
                   type="button"
                   onClick={() => setConsultationMode("video")}
-                  className={`flex items-start gap-3.5 rounded-[20px] border p-5 text-left transition-all cursor-pointer ${
-                    consultationMode === "video"
+                  className={`flex items-start gap-3.5 rounded-[20px] border p-5 text-left transition-all cursor-pointer ${consultationMode === "video"
                       ? "border-[#006D77] bg-white dark:bg-[#0B1F33] ring-2 ring-[#006D77]/20 shadow-sm"
                       : "border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0B1F33] hover:border-slate-300"
-                  }`}
+                    }`}
                 >
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#006D77]/10 text-[#006D77] dark:text-[#83C5BE]">
                     <Video className="h-5 w-5" />
@@ -445,11 +523,10 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                 <button
                   type="button"
                   onClick={() => setConsultationMode("in-person")}
-                  className={`flex items-start gap-3.5 rounded-[20px] border p-5 text-left transition-all cursor-pointer ${
-                    consultationMode === "in-person"
+                  className={`flex items-start gap-3.5 rounded-[20px] border p-5 text-left transition-all cursor-pointer ${consultationMode === "in-person"
                       ? "border-[#006D77] bg-white dark:bg-[#0B1F33] ring-2 ring-[#006D77]/20 shadow-sm"
                       : "border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0B1F33] hover:border-slate-300"
-                  }`}
+                    }`}
                 >
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-slate-300">
                     <MapPin className="h-5 w-5" />
@@ -489,99 +566,122 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
             className="space-y-6"
           >
             <div className="rounded-[22px] border border-slate-200/75 dark:border-white/[0.08] bg-white dark:bg-[#0B1F33] p-6 shadow-xs space-y-5">
-              <div className="flex items-center gap-2">
-                <Calendar className="h-4 w-4 text-[#006D77] dark:text-[#83C5BE]" />
-                <h3 className="text-sm font-semibold text-[#0B1F33] dark:text-white">
-                  Select Date &amp; Time (IST)
-                </h3>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Calendar className="h-4 w-4 text-[#006D77] dark:text-[#83C5BE]" />
+                  <div>
+                    <h3 className="text-sm font-semibold text-[#0B1F33] dark:text-white">
+                      Select Date &amp; Time (IST)
+                    </h3>
+                    {liveDayAvailability?.slotDurationMinutes && (
+                      <p className="text-[11px] text-slate-500">
+                        {liveDayAvailability.slotDurationMinutes}-minute slots configured by {docName}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="text-[11px] font-semibold text-slate-500">Any Date:</label>
+                  <input
+                    type="date"
+                    min={getTodayIST()}
+                    value={selectedDate}
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        setSelectedDate(e.target.value);
+                        setSelectedTime("");
+                      }
+                    }}
+                    className="rounded-xl border border-slate-200 dark:border-white/[0.12] bg-[#F4F7F8] dark:bg-[#071320] px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#006D77]"
+                  />
+                </div>
               </div>
 
-              {doctor.availabilitySlots && doctor.availabilitySlots.length > 0 ? (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap gap-2">
-                    {doctor.availabilitySlots.map((slot) => {
-                      const isSelected = selectedDate === slot.date;
-                      return (
-                        <button
-                          key={slot.date}
-                          type="button"
-                          onClick={() => {
-                            setSelectedDate(slot.date);
-                            const availableTimes = slot.slots || slot.times || [];
-                            if (availableTimes[0]) setSelectedTime(availableTimes[0]);
-                          }}
-                          className={`rounded-full px-4 py-2 text-xs font-semibold transition-all cursor-pointer border ${
-                            isSelected
-                              ? "border-[#006D77] bg-[#006D77] text-white shadow-xs"
-                              : "border-slate-200 dark:border-white/[0.1] bg-[#F4F7F8] dark:bg-white/[0.04] text-slate-700 dark:text-slate-300 hover:border-slate-300"
+              {doctor.availabilitySlots && doctor.availabilitySlots.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {doctor.availabilitySlots.map((slot) => {
+                    const isSelected = selectedDate === slot.date;
+                    return (
+                      <button
+                        key={slot.date}
+                        type="button"
+                        onClick={() => {
+                          setSelectedDate(slot.date);
+                          setSelectedTime("");
+                        }}
+                        className={`rounded-full px-4 py-2 text-xs font-semibold transition-all cursor-pointer border ${isSelected
+                            ? "border-[#006D77] bg-[#006D77] text-white shadow-xs"
+                            : "border-slate-200 dark:border-white/[0.1] bg-[#F4F7F8] dark:bg-white/[0.04] text-slate-700 dark:text-slate-300 hover:border-slate-300"
                           }`}
-                        >
-                          {formatDateIST(slot.date)}
-                        </button>
-                      );
-                    })}
-                  </div>
+                      >
+                        {formatDateIST(slot.date)}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
-                    {(() => {
-                      const activeSlot = doctor.availabilitySlots.find((s) => s.date === selectedDate);
-                      const timesList: string[] = activeSlot ? activeSlot.slots || activeSlot.times || [] : [];
-                      return timesList.map((t: string) => {
-                        const isSelected = selectedTime === t;
-                        return (
-                          <button
-                            key={t}
-                            type="button"
-                            onClick={() => setSelectedTime(t)}
-                            className={`rounded-full py-2.5 px-3 text-xs font-medium transition-all cursor-pointer border text-center ${
-                              isSelected
-                                ? "border-[#006D77] bg-[#006D77]/10 text-[#006D77] dark:text-[#83C5BE] font-semibold"
-                                : "border-slate-200 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] text-slate-700 dark:text-slate-300 hover:border-slate-300"
-                            }`}
-                          >
-                            <Clock className="h-3 w-3 inline mr-1 opacity-70" />
-                            {t}
-                          </button>
-                        );
-                      });
-                    })()}
-                  </div>
+              {isLoadingSlots ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+                  {[1, 2, 3, 4].map((i) => (
+                    <div key={i} className="h-10 rounded-full bg-slate-100 dark:bg-white/[0.05] animate-pulse" />
+                  ))}
+                </div>
+              ) : liveDayAvailability?.vacationMode ? (
+                <div className="rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 p-4 text-xs text-amber-800 dark:text-amber-200">
+                  {docName} is currently in Vacation Mode and is not accepting new appointments right now.
+                </div>
+              ) : liveDayAvailability?.isBlockedOrClosed ? (
+                <div className="rounded-2xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.03] p-4 text-xs text-slate-600 dark:text-slate-300">
+                  No clinic hours scheduled or date blocked by the doctor on {formatDateIST(selectedDate)}. Please pick another date above.
                 </div>
               ) : (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap gap-2">
-                    {[getTodayIST(), getTomorrowIST()].map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => setSelectedDate(d)}
-                        className={`rounded-full px-4 py-2 text-xs font-semibold border cursor-pointer ${
-                          selectedDate === d
-                            ? "border-[#006D77] bg-[#006D77] text-white"
-                            : "border-slate-200 bg-[#F4F7F8] text-slate-700"
-                        }`}
-                      >
-                        {formatDateIST(d)}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {["10:30 AM", "02:30 PM", "05:00 PM"].map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => setSelectedTime(t)}
-                        className={`rounded-full py-2.5 text-xs font-semibold border cursor-pointer ${
-                          selectedTime === t
-                            ? "border-[#006D77] bg-[#006D77]/10 text-[#006D77]"
-                            : "border-slate-200"
-                        }`}
-                      >
-                        {t}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                (() => {
+                  const allCandidateSlots = liveDayAvailability?.allSlots || [];
+                  const bookedSet = new Set(liveDayAvailability?.bookedSlots || []);
+                  const openSlots = liveDayAvailability?.slots || [];
+
+                  if (allCandidateSlots.length === 0) {
+                    return (
+                      <div className="rounded-2xl border border-dashed border-slate-200 dark:border-white/[0.1] p-4 text-xs text-slate-500 text-center">
+                        No open consultation slots remaining for {formatDateIST(selectedDate)}. Please select another date.
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+                        {allCandidateSlots.map((t) => {
+                          const isBooked = bookedSet.has(t) || !openSlots.includes(t);
+                          const isSelected = selectedTime === t && !isBooked;
+                          return (
+                            <button
+                              key={t}
+                              type="button"
+                              disabled={isBooked}
+                              onClick={() => setSelectedTime(t)}
+                              className={`rounded-full py-2.5 px-3 text-xs font-medium transition-all border text-center ${isBooked
+                                  ? "border-slate-200/70 dark:border-white/[0.06] bg-slate-100 dark:bg-white/[0.02] text-slate-400 line-through cursor-not-allowed opacity-60"
+                                  : isSelected
+                                    ? "border-[#006D77] bg-[#006D77]/10 text-[#006D77] dark:text-[#83C5BE] font-semibold cursor-pointer"
+                                    : "border-slate-200 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] text-slate-700 dark:text-slate-300 hover:border-slate-300 cursor-pointer"
+                                }`}
+                            >
+                              <Clock className="h-3 w-3 inline mr-1 opacity-70" />
+                              {t}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {openSlots.length === 0 && (
+                        <p className="text-xs text-amber-600 dark:text-amber-300 font-medium pt-1">
+                          All slots on {formatDateIST(selectedDate)} have already been booked. Please choose another date.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()
               )}
             </div>
 
@@ -686,11 +786,10 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                         setPaymentMethod(m.key);
                         setError(null);
                       }}
-                      className={`flex flex-col items-center justify-center gap-1.5 rounded-2xl border py-3.5 px-2 text-xs font-medium text-center transition-all cursor-pointer ${
-                        active
+                      className={`flex flex-col items-center justify-center gap-1.5 rounded-2xl border py-3.5 px-2 text-xs font-medium text-center transition-all cursor-pointer ${active
                           ? "border-[#006D77] bg-[#006D77]/[0.08] text-[#006D77] dark:text-[#83C5BE] font-semibold"
                           : "border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/[0.04]"
-                      }`}
+                        }`}
                     >
                       <Icon className="h-4 w-4" />
                       <span>{m.label}</span>
@@ -700,28 +799,18 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
               </div>
 
               {paymentMethod === "UPI" && (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap gap-1.5">
-                    {UPI_APPS.map((app) => (
-                      <button
-                        key={app.label}
-                        type="button"
-                        onClick={() => {
-                          const base = upiId.split("@")[0] || "subham";
-                          setUpiId(`${base}${app.suffix}`);
-                        }}
-                        className="rounded-full border border-slate-200 dark:border-white/[0.1] bg-[#F4F7F8] dark:bg-white/[0.04] px-3 py-1 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-[#006D77] hover:text-[#006D77] cursor-pointer"
-                      >
-                        {app.label}
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    type="text"
-                    value={upiId}
-                    onChange={(e) => setUpiId(e.target.value)}
-                    placeholder="Enter UPI ID (e.g. subham@okaxis)"
-                    className="w-full h-10 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-[#F4F7F8] dark:bg-[#071320] px-4 text-sm text-slate-900 dark:text-white focus:border-[#006D77] focus:bg-white focus:outline-none"
+                <div className="pt-2">
+                  <UPIPayCheckout
+                    appointmentId={createdAppointmentId}
+                    amount={fee}
+                    doctorName={docName}
+                    defaultUpiId={upiId}
+                    onUpiIdChange={(id) => setUpiId(id)}
+                    onEnsureAppointment={ensureAppointmentCreated}
+                    onPaymentSuccess={(receipt) => {
+                      setPaymentReceipt(receipt);
+                      setIsSuccess(true);
+                    }}
                   />
                 </div>
               )}
@@ -770,11 +859,10 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                       key={bank}
                       type="button"
                       onClick={() => setSelectedBank(bank)}
-                      className={`rounded-xl border px-3 py-2.5 text-left text-xs font-medium cursor-pointer ${
-                        selectedBank === bank
+                      className={`rounded-xl border px-3 py-2.5 text-left text-xs font-medium cursor-pointer ${selectedBank === bank
                           ? "border-[#006D77] bg-[#006D77]/[0.08] text-[#006D77] dark:text-[#83C5BE] font-semibold"
                           : "border-slate-200 dark:border-white/[0.1] text-slate-700 dark:text-slate-300"
-                      }`}
+                        }`}
                     >
                       {bank}
                     </button>

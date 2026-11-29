@@ -43,12 +43,27 @@ const EMERGENCY_KEYWORDS = [
   "cardiac arrest",
 ];
 
+export interface MatchedDoctorSummary {
+  id: string;
+  name: string;
+  specialization: string;
+  experienceYears: number;
+  consultationFee: number;
+  consultationModes: string[];
+  city?: string | null;
+}
+
 export interface SymptomAnalysis {
   urgencyLevel: "LOW" | "MEDIUM" | "HIGH" | "EMERGENCY";
   triageCategory: "GREEN" | "YELLOW" | "RED";
   summary: string;
+  recommendedSpecialist?: string;
   possibleCauses: string[];
   recommendedAction: string;
+  redFlagsToWatch?: string[];
+  selfCareTips?: string[];
+  questionsForDoctor?: string[];
+  matchedDoctors?: MatchedDoctorSummary[];
   suggestBooking: boolean;
   disclaimer: string;
   isEmergency: boolean;
@@ -93,6 +108,7 @@ export function detectEmergency(text: string): SymptomAnalysis | null {
     urgencyLevel: "EMERGENCY",
     triageCategory: "RED",
     summary: `🚨 EMERGENCY: Critical symptoms detected ("${matchedKeywords.join('", "').slice(0, 80)}"). This requires immediate medical attention.`,
+    recommendedSpecialist: "Emergency Medicine / Cardiologist",
     possibleCauses: [
       "Acute Cardiac Event (Heart Attack)",
       "Severe Respiratory Distress",
@@ -101,6 +117,15 @@ export function detectEmergency(text: string): SymptomAnalysis | null {
     ],
     recommendedAction:
       "🆘 Call emergency services IMMEDIATELY (112 in India / 911 in US) or go to the nearest emergency room. Do NOT wait. Do NOT drive yourself — ask someone to drive you or call an ambulance.",
+    redFlagsToWatch: [
+      "Sudden collapse, unresponsiveness, or worsening breathlessness",
+      "Radiating pain to left arm, jaw, or upper back",
+      "Bluish lips/fingertips or confusion",
+    ],
+    selfCareTips: [],
+    questionsForDoctor: [
+      "Which emergency stabilization steps should be taken immediately while en route?",
+    ],
     suggestBooking: false,
     disclaimer: DISCLAIMER,
     isEmergency: true,

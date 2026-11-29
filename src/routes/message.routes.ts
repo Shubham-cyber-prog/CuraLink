@@ -185,7 +185,7 @@ router.get('/conversations', async (req: Request, res: Response, next: NextFunct
       ? { doctorId: { in: doctorIds } }
       : { userId };
 
-    const [total, appointments] = await Promise.all([
+    const [total, appointments, unreadGroups] = await Promise.all([
       prisma.appointment.count({ where: whereClause }),
       prisma.appointment.findMany({
         where: whereClause,
@@ -205,7 +205,20 @@ router.get('/conversations', async (req: Request, res: Response, next: NextFunct
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip }),
         take: limit + 1,
       }),
+      prisma.message.groupBy({
+        by: ['appointmentId'],
+        where: {
+          receiverId: userId,
+          read: false,
+        },
+        _count: { id: true },
+      }),
     ]);
+
+    const unreadByAppt = new Map<string, number>();
+    for (const g of unreadGroups) {
+      if (g.appointmentId) unreadByAppt.set(g.appointmentId, g._count.id);
+    }
 
     const conversations = appointments.map((appt) => {
       const otherUser =
@@ -232,6 +245,7 @@ router.get('/conversations', async (req: Request, res: Response, next: NextFunct
         status: appt.status,
         contact: otherUser,
         lastMessage: appt.messages[0] || null,
+        unreadCount: unreadByAppt.get(appt.id) || 0,
       };
     });
 

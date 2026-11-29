@@ -3,6 +3,7 @@ import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
 import { BadRequestError, NotFoundError } from '../utils/errors';
 import { CreateOrderInput, VerifyPaymentInput } from '../validators/payment.validator';
+import { doctorPayoutService } from './doctor-payout.service';
 
 export class PaymentService {
   /**
@@ -98,34 +99,48 @@ export class PaymentService {
 
     const [updatedPayment] = typeof prisma.$transaction === 'function'
       ? await prisma.$transaction([
-          prisma.payment.update({
-            where: { appointmentId },
-            data: {
-              razorpayPaymentId,
-              razorpaySignature,
-              status: 'SUCCESS',
-            },
-          }),
-          prisma.appointment.update({
-            where: { id: appointmentId },
-            data: { status: 'CONFIRMED' },
-          }),
-        ])
+        prisma.payment.update({
+          where: { appointmentId },
+          data: {
+            razorpayPaymentId,
+            razorpaySignature,
+            status: 'SUCCESS',
+          },
+        }),
+        prisma.appointment.update({
+          where: { id: appointmentId },
+          data: { status: 'CONFIRMED' },
+        }),
+      ])
       : [
-          await prisma.payment.update({
-            where: { appointmentId },
-            data: {
-              razorpayPaymentId,
-              razorpaySignature,
-              status: 'SUCCESS',
-            },
-          }),
-          await prisma.appointment.update({
-            where: { id: appointmentId },
-            data: { status: 'CONFIRMED' },
-          }),
-        ];
+        await prisma.payment.update({
+          where: { appointmentId },
+          data: {
+            razorpayPaymentId,
+            razorpaySignature,
+            status: 'SUCCESS',
+          },
+        }),
+        await prisma.appointment.update({
+          where: { id: appointmentId },
+          data: { status: 'CONFIRMED' },
+        }),
+      ];
 
+    // Asynchronously dispatch payment receipt and confirmed status emails
+    try {
+      const { emailService } = await import('./email/email.service');
+      emailService.sendPaymentReceiptEmail(appointmentId, {
+        amount: updatedPayment.amount,
+        method: 'ONLINE',
+        transactionId: razorpayPaymentId,
+        orderId: razorpayOrderId,
+      }).catch((err) => {
+        console.error('[PaymentService] Failed to dispatch payment receipt email:', err?.message || err);
+      });
+    } catch (err) {
+      console.error('[PaymentService] Error importing email service:', err);
+    }
     return updatedPayment;
   }
 
@@ -147,6 +162,7 @@ export class PaymentService {
     const appointment = await prisma.appointment.findUnique({
       where: { id: input.appointmentId },
       include: {
+        user: { select: { name: true, email: true } },
         doctor: {
           include: {
             user: { select: { name: true } },
@@ -172,8 +188,11 @@ export class PaymentService {
     }
 
     const amount = appointment.doctor?.consultationFee ?? 500;
-    const razorpayOrderId = `order_${crypto.randomBytes(8).toString('hex')}`;
-    const methodTag = input.method.toLowerCase();
+    const isUPI = input.method === 'UPI';
+    const razorpayOrderId = isUPI
+      ? `clupi_${crypto.randomBytes(6).toString('hex')}`
+      : `order_${crypto.randomBytes(8).toString('hex')}`;
+    const methodTag = isUPI ? 'upipay' : input.method.toLowerCase();
     const razorpayPaymentId = `pay_${methodTag}_${crypto.randomBytes(6).toString('hex')}`;
     const razorpaySignature = crypto
       .createHmac('sha256', env.RAZORPAY_KEY_SECRET)
@@ -208,22 +227,57 @@ export class PaymentService {
       }),
     ]);
 
+    // Asynchronously dispatch real payment receipt & appointment confirmation emails
+    try {
+      const { emailService } = await import('./email/email.service');
+      emailService.sendPaymentReceiptEmail(appointment.id, {
+        amount,
+        method: input.method,
+        transactionId: razorpayPaymentId,
+        orderId: razorpayOrderId,
+        currency: 'INR',
+      }).catch((err) => {
+        console.error('[PaymentService] Failed to dispatch payment receipt email:', err?.message || err);
+      });
+    } catch (err) {
+      console.error('[PaymentService] Error importing email service:', err);
+    }
+    const docProfile = appointment.doctor;
+    const pSettings = doctorPayoutService.parsePayoutConfig(
+      docProfile?.bio,
+      amount,
+      docProfile?.city || 'New Delhi'
+    );
+    const doctorRawName = docProfile?.user?.name || 'Verified Specialist';
+    const doctorName = doctorRawName.startsWith('Dr.') ? doctorRawName : `Dr. ${doctorRawName}`;
+    const hospitalName = pSettings.hospitalName || 'CuraLink Healthcare Network';
+    const clinicAddress = pSettings.clinicAddress || docProfile?.city || 'New Delhi';
+    const invoiceNumber = `INV-${new Date().getFullYear()}-${razorpayOrderId.replace(/[^a-zA-Z0-9]/g, '').slice(-8)}`;
+
     return {
       payment,
       appointment: updatedAppointment,
       receipt: {
         transactionId: razorpayPaymentId,
         orderId: razorpayOrderId,
+        invoiceNumber,
         amount,
         currency: 'INR',
         method: input.method,
         methodDetail:
           input.method === 'UPI'
-            ? input.upiId || 'UPI Instant Pay'
+            ? `${input.upiId || 'UPI'} (Zero-Commission UPIPay)`
             : input.method === 'CARD'
-            ? `Card ending •••• ${input.cardLast4 || '4242'}`
-            : input.bankName || 'Net Banking',
-        doctorName: appointment.doctor?.user?.name || 'Verified Specialist',
+              ? `Card ending •••• ${input.cardLast4 || '4242'}`
+              : input.bankName || 'Net Banking',
+        doctorName,
+        doctorSpecialty: docProfile?.specialization || 'Consultant Specialist',
+        medicalLicenseNumber: docProfile?.medicalLicenseNumber || 'NMC-TELEHEALTH-VERIFIED',
+        hospitalName,
+        clinicAddress,
+        patientName: appointment.user?.name || 'Valued Patient',
+        patientEmail: appointment.user?.email || '',
+        consultationType: appointment.roomUrl ? 'Encrypted Video Telehealth Consultation' : 'Clinical Medical Consultation',
         date: appointment.date,
         time: appointment.time,
         paidAt: new Date().toISOString(),

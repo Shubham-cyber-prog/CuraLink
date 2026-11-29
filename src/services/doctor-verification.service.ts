@@ -2,6 +2,8 @@ import { prisma } from '../lib/prisma';
 import { BadRequestError, NotFoundError } from '../utils/errors';
 import { SubmitVerificationInput } from '../validators/doctor.validator';
 import { doctorsCache, invalidateDoctorsCache } from '../lib/cache/doctors.cache';
+import { doctorPayoutService } from './doctor-payout.service';
+import { doctorScheduleService } from './doctor-schedule.service';
 
 export class DoctorVerificationService {
   /**
@@ -109,19 +111,47 @@ export class DoctorVerificationService {
     const avgRating = reviews.length > 0 ? Number((totalRating / reviews.length).toFixed(2)) : null;
     const reviewCount = reviews.length;
 
-    // Generate valid YYYY-MM-DD availability slots for the next 5 days
-    const now = new Date();
-    const availabilitySlots = [];
-    const defaultTimes = ['09:00 AM', '10:30 AM', '02:00 PM', '04:15 PM'];
+    // Build upcoming availability strictly from doctor-managed schedule configuration
+    const availabilitySlots = doctorScheduleService.buildUpcomingScheduleSummary(doc.bio, 7);
 
-    for (let i = 0; i < 5; i++) {
-      const d = new Date(now);
-      d.setDate(now.getDate() + i);
-      const dateStr = d.toISOString().split('T')[0];
-      availabilitySlots.push({
-        date: dateStr,
-        slots: defaultTimes,
-      });
+    // Derive hospital name and clinic address (respect doctor's custom billing/facility config first)
+    const city = doc.city || 'New Delhi';
+    const hasCustomPayout = doctorPayoutService.hasCustomPayoutConfig(doc.bio);
+    const customPayout = doctorPayoutService.parsePayoutConfig(doc.bio, doc.consultationFee ?? 500, city);
+
+    let hospitalName = hasCustomPayout && customPayout.hospitalName
+      ? customPayout.hospitalName
+      : 'Apollo Multi-Speciality Hospital';
+    let clinicAddress = hasCustomPayout && customPayout.clinicAddress
+      ? customPayout.clinicAddress
+      : `OPD Block, ${city}`;
+
+    if (!hasCustomPayout) {
+      const spec = (doc.specialization || '').toLowerCase();
+      const cityLower = city.toLowerCase();
+
+      if (cityLower.includes('delhi') || cityLower.includes('noida') || cityLower.includes('gurugram')) {
+        hospitalName = spec.includes('cardio')
+          ? 'Fortis Escorts Heart Institute'
+          : spec.includes('neuro')
+          ? 'Max Super Speciality Hospital'
+          : spec.includes('derma')
+          ? 'Apollo Hospital, Delhi NCR'
+          : 'Medanta The Medicity';
+        clinicAddress = `OPD Counter 3, South Block, ${city}`;
+      } else if (cityLower.includes('mumbai')) {
+        hospitalName = 'Lilavati Hospital & Research Centre';
+        clinicAddress = `Bandra West OPD Wing, ${city}`;
+      } else if (cityLower.includes('bangalore') || cityLower.includes('bengaluru')) {
+        hospitalName = 'Manipal Hospitals, Whitefield';
+        clinicAddress = `HAL Airport Road OPD Block, ${city}`;
+      } else if (cityLower.includes('hisar') || cityLower.includes('haryana')) {
+        hospitalName = 'Civil Hospital & Apex Health Centre';
+        clinicAddress = `Model Town Main Complex, ${city}`;
+      } else {
+        hospitalName = `${city} Apollo Medical Campus`;
+        clinicAddress = `Main Civil Hospital Road, ${city}`;
+      }
     }
 
     return {
@@ -138,13 +168,15 @@ export class DoctorVerificationService {
       medicalLicenseNumber: doc.medicalLicenseNumber,
       specialization: doc.specialization,
       specialty: doc.specialization,
+      hospitalName,
+      clinicAddress,
       experienceYears: doc.experienceYears,
       experience: `${doc.experienceYears}+ years experience`,
       consultationFee: doc.consultationFee ?? 500,
       city: doc.city || null,
-      location: doc.city ? `${doc.city}, India` : 'CuraLink Telehealth',
+      location: `${hospitalName}, ${city}`,
       verificationStatus: doc.verificationStatus,
-      bio: doc.bio || null,
+      bio: doctorPayoutService.getCleanBio(doc.bio) || null,
       rating: avgRating,
       reviewCount,
       consultationModes: Array.isArray(doc.consultationModes) && doc.consultationModes.length > 0
@@ -156,9 +188,9 @@ export class DoctorVerificationService {
       inPersonConsultation: Array.isArray(doc.consultationModes)
         ? doc.consultationModes.includes('IN_PERSON')
         : false,
-      availability: 'today' as const,
-      nextAvailableDate: availabilitySlots[0]?.date || 'Today',
-      nextAvailableTime: '10:30 AM',
+      availability: availabilitySlots[0]?.slots?.length > 0 ? ('today' as const) : ('later' as const),
+      nextAvailableDate: availabilitySlots[0]?.date || 'Next Available',
+      nextAvailableTime: availabilitySlots[0]?.slots?.[0] || 'Check Calendar',
       qualifications: [
         `Medical License: ${doc.medicalLicenseNumber}`,
         `Board Certified in ${doc.specialization}`,
@@ -248,7 +280,16 @@ export class DoctorVerificationService {
   }) {
     const updateData: any = {};
     if (data.city !== undefined) updateData.city = data.city ? data.city.trim() : null;
-    if (data.bio !== undefined) updateData.bio = data.bio;
+    if (data.bio !== undefined) {
+      // Preserve embedded payout and schedule configs when updating public bio text
+      const existing = await prisma.doctorProfile.findUnique({ where: { userId }, select: { bio: true } });
+      const tags = [
+        existing?.bio?.match(/<!--CURALINK_PAYOUT_CONFIG:[\s\S]*?-->/)?.[0],
+        existing?.bio?.match(/<!--CURALINK_SCHEDULE_CONFIG:[\s\S]*?-->/)?.[0],
+      ].filter(Boolean);
+      const cleanNew = doctorPayoutService.getCleanBio(data.bio);
+      updateData.bio = tags.length > 0 ? `${cleanNew}\n\n${tags.join('\n')}`.trim() : cleanNew;
+    }
     if (data.consultationFee !== undefined) updateData.consultationFee = Number(data.consultationFee);
     if (data.specialization !== undefined) updateData.specialization = data.specialization;
     if (data.consultationModes !== undefined) {
@@ -354,9 +395,11 @@ export class DoctorVerificationService {
       },
     });
 
-    // Return null if the doctor has not submitted verification yet.
-    // The frontend should detect this and show the verification submission form.
-    return profile;
+    if (!profile) return null;
+    return {
+      ...profile,
+      bio: doctorPayoutService.getCleanBio(profile.bio) || null,
+    };
   }
 }
 

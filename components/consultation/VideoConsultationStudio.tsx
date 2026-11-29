@@ -108,6 +108,7 @@ export function VideoConsultationStudio({
 
   // Entry state: lobby vs active call
   const [hasJoinedCall, setHasJoinedCall] = useState(autoJoin);
+  const [peerId, setPeerId] = useState<string | null>(null);
   const [micOn, setMicOn] = useState(true);
   const [cameraOn, setCameraOn] = useState(true);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
@@ -160,7 +161,6 @@ export function VideoConsultationStudio({
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const signalingRef = useRef<ConsultationSignalingClient | null>(null);
-  const peerIdRef = useRef<string>(`peer_${Math.random().toString(36).slice(2, 10)}`);
   const remotePeerRef = useRef<RoomPeerInfo | null>(null);
   const makingOfferRef = useRef(false);
   const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
@@ -168,6 +168,10 @@ export function VideoConsultationStudio({
   const micOnRef = useRef(micOn);
   const cameraOnRef = useRef(cameraOn);
   const isScreenSharingRef = useRef(isScreenSharing);
+
+  useEffect(() => {
+    setPeerId(`peer_${crypto.randomUUID()}`);
+  }, []);
 
   useEffect(() => {
     micOnRef.current = micOn;
@@ -555,9 +559,9 @@ export function VideoConsultationStudio({
   );
 
   useEffect(() => {
-    if (!hasJoinedCall) return;
+    if (!hasJoinedCall || !peerId) return;
 
-    const myPeerId = peerIdRef.current;
+    const myPeerId = peerId;
 
     const handleSignalingEvent = async (event: SignalingEvent) => {
       if (event.type === "welcome") {
@@ -740,6 +744,7 @@ export function VideoConsultationStudio({
     roomData.wsPath,
     roomData.isDoctor,
     remoteFallbackName,
+    peerId,
     ensurePeerConnection,
     closePeerConnection,
   ]);
@@ -960,7 +965,7 @@ export function VideoConsultationStudio({
   // PRE-CALL LOBBY (GOOGLE MEET / MICROSOFT TEAMS GREENROOM — ZERO LOGIN)
   // -------------------------------------------------------------------
   if (!hasJoinedCall) {
-    const otherLobbyPeer = lobbyPeers.find((p) => p.peerId !== peerIdRef.current);
+    const otherLobbyPeer = lobbyPeers.find((p) => p.peerId !== peerId);
 
     return (
       <div className="mx-auto max-w-5xl py-6 px-4">

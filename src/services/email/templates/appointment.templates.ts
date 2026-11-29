@@ -363,6 +363,7 @@ export function appointmentReminderTemplate(params: {
   timezone?: string;
   mode: string;
   hoursUntil: number;
+  leadTimeLabel?: string;
   detailsUrl: string;
   videoInstructions?: boolean;
 }): EmailRenderOutput {
@@ -371,15 +372,16 @@ export function appointmentReminderTemplate(params: {
   const safeDate = escapeHtml(params.date);
   const safeTime = escapeHtml(params.time);
   const hours = params.hoursUntil || 1;
+  const leadLabel = params.leadTimeLabel || `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
   const isVideo = params.mode?.toUpperCase() === 'VIDEO' || params.videoInstructions;
-  const subject = `Reminder: Consultation with ${params.isDoctor ? '' : 'Dr. '}${safeOther} in ${hours} ${hours === 1 ? 'Hour' : 'Hours'}`;
+  const subject = `Reminder: Consultation with ${params.isDoctor ? '' : 'Dr. '}${safeOther} in ${leadLabel}`;
 
   const contentHtml = `
     <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 700; color: #0F172A; line-height: 28px;">
       Upcoming Consultation Reminder
     </h1>
     <p style="margin: 0 0 20px 0; font-size: 15px; color: #334155; line-height: 24px;">
-      Hello ${safeRecipient}, this is a reminder that your appointment with <strong>${params.isDoctor ? '' : 'Dr. '}${safeOther}</strong> is scheduled in approximately <strong>${hours} ${hours === 1 ? 'hour' : 'hours'}</strong>.
+      Hello ${safeRecipient}, this is a reminder that your appointment with <strong>${params.isDoctor ? '' : 'Dr. '}${safeOther}</strong> is scheduled in approximately <strong>${escapeHtml(leadLabel)}</strong>.
     </p>
 
     <div style="background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 18px 22px; margin: 20px 0; border-left: 4px solid #0D9488;">
@@ -408,12 +410,12 @@ export function appointmentReminderTemplate(params: {
   `;
 
   const html = renderBaseEmailTemplate({
-    preheader: `Reminder: Consultation with ${params.otherPartyName} is in ${hours} hours on ${params.date} at ${params.time}`,
+    preheader: `Reminder: Consultation with ${params.otherPartyName} is in ${leadLabel} on ${params.date} at ${params.time}`,
     title: subject,
     contentHtml,
   });
 
-  const text = `Hello ${params.recipientName},\n\nReminder: Your appointment with ${params.otherPartyName} is in ${hours} hours.\n\nDate: ${params.date}\nTime: ${params.time}\nMode: ${params.mode}\n\nJoin room:\n${params.detailsUrl}`;
+  const text = `Hello ${params.recipientName},\n\nReminder: Your appointment with ${params.otherPartyName} is in ${leadLabel}.\n\nDate: ${params.date}\nTime: ${params.time}\nMode: ${params.mode}\n\nJoin room:\n${params.detailsUrl}`;
 
   return { subject, html, text };
 }

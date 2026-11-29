@@ -6,18 +6,26 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
 
-    // 1. If Express backend is running, try querying it first
+    const forwardHeaders: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    const authHeader = req.headers.get("authorization");
+    const cookieHeader = req.headers.get("cookie");
+    if (authHeader) forwardHeaders["Authorization"] = authHeader;
+    if (cookieHeader) forwardHeaders["Cookie"] = cookieHeader;
+
+    // 1. If Express backend is running, try querying it first with auth headers preserved
     try {
       const expressRes = await fetch(`${API_BASE}/symptoms/analyze`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: forwardHeaders,
         body: JSON.stringify(body),
       });
 
-      if (expressRes.ok) {
+      if (expressRes.ok || expressRes.status === 429) {
         const expressData = await expressRes.json();
         return new Response(JSON.stringify(expressData), {
-          status: 200,
+          status: expressRes.status,
           headers: { "Content-Type": "application/json" },
         });
       }

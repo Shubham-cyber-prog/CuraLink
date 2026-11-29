@@ -49,62 +49,21 @@ export default function DoctorAppointmentsPage() {
   const [filter, setFilter] = useState<"ALL" | "TODAY" | "PENDING" | "CONFIRMED" | "COMPLETED" | "CANCELLED">("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   const fetchAppointments = useCallback(async () => {
+    setFetchError(null);
     try {
       const res = await api.get<AppointmentItem[]>("/doctor/me/appointments?limit=100");
       if (res?.success && Array.isArray(res.data)) {
         setAppointments(res.data);
+      } else {
+        setAppointments([]);
+        setFetchError(res?.message || "Unable to load appointments from the database.");
       }
-    } catch {
-      // Graceful fallback sample data if offline
-      setAppointments([
-        {
-          id: "APT-101",
-          patientName: "Aarav Sharma",
-          patientPhone: "+91 98765 43210",
-          patientEmail: "aarav@example.com",
-          time: "10:30 AM",
-          date: new Date().toLocaleDateString("en-CA"),
-          type: "HD Video Consult",
-          status: "CONFIRMED",
-          fee: 500,
-          symptoms: "Mild hypertension and morning fatigue",
-        },
-        {
-          id: "APT-102",
-          patientName: "Pooja Verma",
-          patientPhone: "+91 98123 45678",
-          time: "11:45 AM",
-          date: new Date().toLocaleDateString("en-CA"),
-          type: "Clinic Visit",
-          status: "PENDING",
-          fee: 800,
-          symptoms: "Seasonal allergic rhinitis and dry cough",
-        },
-        {
-          id: "APT-103",
-          patientName: "Devansh Reddy",
-          patientPhone: "+91 97654 32109",
-          time: "02:15 PM",
-          date: new Date().toLocaleDateString("en-CA"),
-          type: "HD Video Consult",
-          status: "CONFIRMED",
-          fee: 500,
-          symptoms: "Follow-up blood sugar HbA1c review (6.8%)",
-        },
-        {
-          id: "APT-104",
-          patientName: "Meenakshi Iyer",
-          time: "04:30 PM",
-          date: new Date().toLocaleDateString("en-CA"),
-          type: "HD Video Consult",
-          status: "COMPLETED",
-          fee: 500,
-          symptoms: "Post-viral recovery vitals check",
-          prescriptionIssued: true,
-        },
-      ]);
+    } catch (err: any) {
+      setAppointments([]);
+      setFetchError(err?.message || "Could not connect to the appointments server. Please retry.");
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -218,6 +177,23 @@ export default function DoctorAppointmentsPage() {
             </button>
           </div>
         </div>
+
+        {/* Error Banner */}
+        {fetchError && (
+          <div className="rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-xs font-semibold text-rose-700 dark:text-rose-200 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+              <span>{fetchError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleRefresh}
+              className="px-3 py-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         {/* Notification Toast */}
         <AnimatePresence>

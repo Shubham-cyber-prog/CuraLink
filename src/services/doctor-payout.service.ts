@@ -1,6 +1,7 @@
 import { prisma } from '../lib/prisma';
 import { BadRequestError, NotFoundError } from '../utils/errors';
 import { env } from '../config/env';
+import { invalidateDoctorsCache } from '../lib/cache/doctors.cache';
 
 export interface DoctorPayoutSettings {
   payoutUpiId: string;
@@ -17,8 +18,16 @@ export interface DoctorPayoutSettings {
 }
 
 const PAYOUT_CONFIG_REGEX = /<!--CURALINK_PAYOUT_CONFIG:([\s\S]*?)-->/;
+const SCHEDULE_CONFIG_REGEX = /<!--CURALINK_SCHEDULE_CONFIG:([\s\S]*?)-->/;
 
 export class DoctorPayoutService {
+  /**
+   * Checks whether doctor has explicitly saved custom payout settings in bio metadata.
+   */
+  hasCustomPayoutConfig(bio: string | null | undefined): boolean {
+    if (!bio) return false;
+    return PAYOUT_CONFIG_REGEX.test(bio);
+  }
   /**
    * Helper to parse doctor payout settings embedded safely in doctor profile bio
    */
@@ -68,7 +77,10 @@ export class DoctorPayoutService {
    */
   getCleanBio(bio: string | null | undefined): string {
     if (!bio) return '';
-    return bio.replace(PAYOUT_CONFIG_REGEX, '').trim();
+    return bio
+      .replace(PAYOUT_CONFIG_REGEX, '')
+      .replace(SCHEDULE_CONFIG_REGEX, '')
+      .trim();
   }
 
   /**
@@ -145,6 +157,7 @@ export class DoctorPayoutService {
       },
     });
 
+    invalidateDoctorsCache();
     return this.parsePayoutConfig(updatedBio, newFee, profile.city || 'New Delhi');
   }
 
@@ -179,12 +192,18 @@ export class DoctorPayoutService {
       select: { amount: true },
     });
 
-    const grossEarnings = payments.reduce((acc, p) => acc + (p.amount || 0), 0) || (profile.consultationFee * 12);
-    const platformFee = Math.round(grossEarnings * 0.05); // 5% platform escrow
+    const payoutSettings = this.parsePayoutConfig(profile.bio, profile.consultationFee, profile.city || 'New Delhi');
+    const grossEarnings = payments.reduce((acc, p) => acc + (p.amount || 0), 0);
+
+    if (grossEarnings <= 0) {
+      throw new BadRequestError('No settled patient payments available for withdrawal yet.');
+    }
+
+    const platformFeeRate = payoutSettings.payoutMode === 'DIRECT_UPI' ? 0 : 0.05;
+    const platformFee = Math.round(grossEarnings * platformFeeRate);
     const netEarnings = grossEarnings - platformFee;
     const withdrawAmount = amount && amount > 0 ? Math.min(amount, netEarnings) : netEarnings;
 
-    const payoutSettings = this.parsePayoutConfig(profile.bio, profile.consultationFee, profile.city || 'New Delhi');
     const referenceId = `IMPS-${Date.now().toString().slice(-8)}-${Math.floor(1000 + Math.random() * 9000)}`;
 
     return {

@@ -47,11 +47,11 @@ export function PracticeSettingsModal({
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
-    setSpecialization(initialData.specialization || "General Medicine & Cardiology");
+    setSpecialization(initialData.specialization || "");
     setConsultationFee(String(initialData.consultationFee || 500));
-    setCity(initialData.city || "Hisar");
-    setExperienceYears(String(initialData.experienceYears ?? 8));
-    setModes(initialData.consultationModes?.length ? initialData.consultationModes : ["VIDEO", "IN_PERSON"]);
+    setCity(initialData.city || "");
+    setExperienceYears(String(initialData.experienceYears ?? 0));
+    setModes(initialData.consultationModes?.length ? initialData.consultationModes : ["VIDEO"]);
     setBio(initialData.bio || "");
   }, [isOpen, initialData]);
 

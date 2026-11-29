@@ -31,7 +31,6 @@ import {
   formatDoctorName,
   getDoctorAvatar,
   getTodayIST,
-  getTomorrowIST,
 } from "@/lib/clinical-formatters";
 import { PaymentReceipt } from "@/components/payments/PaymentCheckoutModal";
 import { UPIPayCheckout } from "@/components/payments/UPIPayCheckout";
@@ -72,10 +71,19 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
   const [selectedDate, setSelectedDate] = useState<string>(queryDate || "");
   const [selectedTime, setSelectedTime] = useState<string>(queryTime || "");
   const [patientNote, setPatientNote] = useState("");
+  const [liveDayAvailability, setLiveDayAvailability] = useState<{
+    slots: string[];
+    allSlots: string[];
+    bookedSlots: string[];
+    slotDurationMinutes: number;
+    isBlockedOrClosed: boolean;
+    vacationMode: boolean;
+  } | null>(null);
+  const [isLoadingSlots, setIsLoadingSlots] = useState(false);
 
   // Payment method state
   const [paymentMethod, setPaymentMethod] = useState<"UPI" | "CARD" | "NETBANKING">("UPI");
-  const [upiId, setUpiId] = useState("subham@okaxis");
+  const [upiId, setUpiId] = useState("");
   const [cardNumber, setCardNumber] = useState("");
   const [cardHolder, setCardHolder] = useState("");
   const [cardExpiry, setCardExpiry] = useState("");
@@ -112,8 +120,8 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
             const firstTimes = firstSlot.slots || firstSlot.times || [];
             if (firstTimes[0]) setSelectedTime(firstTimes[0]);
           } else if (!queryDate) {
-            setSelectedDate(getTomorrowIST());
-            setSelectedTime("10:30 AM");
+            setSelectedDate(getTodayIST());
+            setSelectedTime("");
           }
         }
       } catch (err) {
@@ -129,6 +137,44 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
       mounted = false;
     };
   }, [id, queryDate, queryTime, router]);
+
+  useEffect(() => {
+    if (!id || !selectedDate) return;
+    let active = true;
+    const loadDateAvailability = async () => {
+      setIsLoadingSlots(true);
+      try {
+        const res = await api.get(
+          `/doctors/${id}/availability?date=${encodeURIComponent(selectedDate)}&timezone=Asia/Kolkata`
+        );
+        if (active && res?.success && res.data) {
+          const d = res.data;
+          setLiveDayAvailability({
+            slots: Array.isArray(d.slots) ? d.slots : [],
+            allSlots: Array.isArray(d.allSlots) ? d.allSlots : Array.isArray(d.slots) ? d.slots : [],
+            bookedSlots: Array.isArray(d.bookedSlots) ? d.bookedSlots : [],
+            slotDurationMinutes: d.slotDurationMinutes || 30,
+            isBlockedOrClosed: Boolean(d.isBlockedOrClosed),
+            vacationMode: Boolean(d.vacationMode),
+          });
+          setSelectedTime((prev) => {
+            const open: string[] = Array.isArray(d.slots) ? d.slots : [];
+            if (prev && open.includes(prev)) return prev;
+            if (queryDate === selectedDate && queryTime && open.includes(queryTime)) return queryTime;
+            return open[0] || "";
+          });
+        }
+      } catch {
+        if (active) setLiveDayAvailability(null);
+      } finally {
+        if (active) setIsLoadingSlots(false);
+      }
+    };
+    loadDateAvailability();
+    return () => {
+      active = false;
+    };
+  }, [id, selectedDate, queryDate, queryTime]);
 
   const formatCardNumber = (val: string) => {
     const digits = val.replace(/\D/g, "").slice(0, 16);
@@ -520,95 +566,122 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
             className="space-y-6"
           >
             <div className="rounded-[22px] border border-slate-200/75 dark:border-white/[0.08] bg-white dark:bg-[#0B1F33] p-6 shadow-xs space-y-5">
-              <div className="flex items-center gap-2">
-                <Calendar className="h-4 w-4 text-[#006D77] dark:text-[#83C5BE]" />
-                <h3 className="text-sm font-semibold text-[#0B1F33] dark:text-white">
-                  Select Date &amp; Time (IST)
-                </h3>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Calendar className="h-4 w-4 text-[#006D77] dark:text-[#83C5BE]" />
+                  <div>
+                    <h3 className="text-sm font-semibold text-[#0B1F33] dark:text-white">
+                      Select Date &amp; Time (IST)
+                    </h3>
+                    {liveDayAvailability?.slotDurationMinutes && (
+                      <p className="text-[11px] text-slate-500">
+                        {liveDayAvailability.slotDurationMinutes}-minute slots configured by {docName}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="text-[11px] font-semibold text-slate-500">Any Date:</label>
+                  <input
+                    type="date"
+                    min={getTodayIST()}
+                    value={selectedDate}
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        setSelectedDate(e.target.value);
+                        setSelectedTime("");
+                      }
+                    }}
+                    className="rounded-xl border border-slate-200 dark:border-white/[0.12] bg-[#F4F7F8] dark:bg-[#071320] px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#006D77]"
+                  />
+                </div>
               </div>
 
-              {doctor.availabilitySlots && doctor.availabilitySlots.length > 0 ? (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap gap-2">
-                    {doctor.availabilitySlots.map((slot) => {
-                      const isSelected = selectedDate === slot.date;
-                      return (
-                        <button
-                          key={slot.date}
-                          type="button"
-                          onClick={() => {
-                            setSelectedDate(slot.date);
-                            const availableTimes = slot.slots || slot.times || [];
-                            if (availableTimes[0]) setSelectedTime(availableTimes[0]);
-                          }}
-                          className={`rounded-full px-4 py-2 text-xs font-semibold transition-all cursor-pointer border ${isSelected
-                              ? "border-[#006D77] bg-[#006D77] text-white shadow-xs"
-                              : "border-slate-200 dark:border-white/[0.1] bg-[#F4F7F8] dark:bg-white/[0.04] text-slate-700 dark:text-slate-300 hover:border-slate-300"
-                            }`}
-                        >
-                          {formatDateIST(slot.date)}
-                        </button>
-                      );
-                    })}
-                  </div>
+              {doctor.availabilitySlots && doctor.availabilitySlots.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {doctor.availabilitySlots.map((slot) => {
+                    const isSelected = selectedDate === slot.date;
+                    return (
+                      <button
+                        key={slot.date}
+                        type="button"
+                        onClick={() => {
+                          setSelectedDate(slot.date);
+                          setSelectedTime("");
+                        }}
+                        className={`rounded-full px-4 py-2 text-xs font-semibold transition-all cursor-pointer border ${isSelected
+                            ? "border-[#006D77] bg-[#006D77] text-white shadow-xs"
+                            : "border-slate-200 dark:border-white/[0.1] bg-[#F4F7F8] dark:bg-white/[0.04] text-slate-700 dark:text-slate-300 hover:border-slate-300"
+                          }`}
+                      >
+                        {formatDateIST(slot.date)}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
-                    {(() => {
-                      const activeSlot = doctor.availabilitySlots.find((s) => s.date === selectedDate);
-                      const timesList: string[] = activeSlot ? activeSlot.slots || activeSlot.times || [] : [];
-                      return timesList.map((t: string) => {
-                        const isSelected = selectedTime === t;
-                        return (
-                          <button
-                            key={t}
-                            type="button"
-                            onClick={() => setSelectedTime(t)}
-                            className={`rounded-full py-2.5 px-3 text-xs font-medium transition-all cursor-pointer border text-center ${isSelected
-                                ? "border-[#006D77] bg-[#006D77]/10 text-[#006D77] dark:text-[#83C5BE] font-semibold"
-                                : "border-slate-200 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] text-slate-700 dark:text-slate-300 hover:border-slate-300"
-                              }`}
-                          >
-                            <Clock className="h-3 w-3 inline mr-1 opacity-70" />
-                            {t}
-                          </button>
-                        );
-                      });
-                    })()}
-                  </div>
+              {isLoadingSlots ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+                  {[1, 2, 3, 4].map((i) => (
+                    <div key={i} className="h-10 rounded-full bg-slate-100 dark:bg-white/[0.05] animate-pulse" />
+                  ))}
+                </div>
+              ) : liveDayAvailability?.vacationMode ? (
+                <div className="rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 p-4 text-xs text-amber-800 dark:text-amber-200">
+                  {docName} is currently in Vacation Mode and is not accepting new appointments right now.
+                </div>
+              ) : liveDayAvailability?.isBlockedOrClosed ? (
+                <div className="rounded-2xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.03] p-4 text-xs text-slate-600 dark:text-slate-300">
+                  No clinic hours scheduled or date blocked by the doctor on {formatDateIST(selectedDate)}. Please pick another date above.
                 </div>
               ) : (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap gap-2">
-                    {[getTodayIST(), getTomorrowIST()].map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => setSelectedDate(d)}
-                        className={`rounded-full px-4 py-2 text-xs font-semibold border cursor-pointer ${selectedDate === d
-                            ? "border-[#006D77] bg-[#006D77] text-white"
-                            : "border-slate-200 bg-[#F4F7F8] text-slate-700"
-                          }`}
-                      >
-                        {formatDateIST(d)}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {["10:30 AM", "02:30 PM", "05:00 PM"].map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => setSelectedTime(t)}
-                        className={`rounded-full py-2.5 text-xs font-semibold border cursor-pointer ${selectedTime === t
-                            ? "border-[#006D77] bg-[#006D77]/10 text-[#006D77]"
-                            : "border-slate-200"
-                          }`}
-                      >
-                        {t}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                (() => {
+                  const allCandidateSlots = liveDayAvailability?.allSlots || [];
+                  const bookedSet = new Set(liveDayAvailability?.bookedSlots || []);
+                  const openSlots = liveDayAvailability?.slots || [];
+
+                  if (allCandidateSlots.length === 0) {
+                    return (
+                      <div className="rounded-2xl border border-dashed border-slate-200 dark:border-white/[0.1] p-4 text-xs text-slate-500 text-center">
+                        No open consultation slots remaining for {formatDateIST(selectedDate)}. Please select another date.
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+                        {allCandidateSlots.map((t) => {
+                          const isBooked = bookedSet.has(t) || !openSlots.includes(t);
+                          const isSelected = selectedTime === t && !isBooked;
+                          return (
+                            <button
+                              key={t}
+                              type="button"
+                              disabled={isBooked}
+                              onClick={() => setSelectedTime(t)}
+                              className={`rounded-full py-2.5 px-3 text-xs font-medium transition-all border text-center ${isBooked
+                                  ? "border-slate-200/70 dark:border-white/[0.06] bg-slate-100 dark:bg-white/[0.02] text-slate-400 line-through cursor-not-allowed opacity-60"
+                                  : isSelected
+                                    ? "border-[#006D77] bg-[#006D77]/10 text-[#006D77] dark:text-[#83C5BE] font-semibold cursor-pointer"
+                                    : "border-slate-200 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] text-slate-700 dark:text-slate-300 hover:border-slate-300 cursor-pointer"
+                                }`}
+                            >
+                              <Clock className="h-3 w-3 inline mr-1 opacity-70" />
+                              {t}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {openSlots.length === 0 && (
+                        <p className="text-xs text-amber-600 dark:text-amber-300 font-medium pt-1">
+                          All slots on {formatDateIST(selectedDate)} have already been booked. Please choose another date.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()
               )}
             </div>
 

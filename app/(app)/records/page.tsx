@@ -10,7 +10,6 @@ import {
   Eye,
   X,
   Pill,
-  Printer,
   Download,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -18,7 +17,6 @@ import { AIRecordSummarizer } from "@/components/ai/AIRecordSummarizer";
 import {
   PrescriptionDocument,
   PrescriptionData,
-  SAMPLE_REALISTIC_PRESCRIPTION,
 } from "@/components/records/PrescriptionDocument";
 import { api } from "@/lib/api";
 import {
@@ -69,97 +67,16 @@ interface PrescriptionRecord {
   };
 }
 
-const DEMO_PRESCRIPTIONS: PrescriptionRecord[] = [
-  {
-    id: "rx_demo_01",
-    appointmentId: "apt_demo_01",
-    patientId: "usr_demo_patient",
-    doctorId: "usr_demo_doc_1",
-    diagnosis: "Acute Upper Respiratory Tract Infection (URTI) with Pharyngitis (ICD-10: J06.9)",
-    medications: JSON.stringify(SAMPLE_REALISTIC_PRESCRIPTION.medications),
-    parsedMedications: SAMPLE_REALISTIC_PRESCRIPTION.medications.map((m) => ({
-      name: m.name,
-      dosage: m.dosage,
-      frequency: m.frequency,
-      duration: m.duration,
-      instructions: m.instructions,
-      timing: m.timing,
-    })),
-    notes:
-      "Patient evaluated via video consultation. Pharynx mildly erythematous; no tonsillar exudates. Advised rest, warm saline gargles 3x daily, and oral fluids.",
-    createdAt: new Date().toISOString(),
-    doctor: {
-      id: "doc_1",
-      name: "Dr. Priya Sharma",
-      email: "dr.priya.sharma@curalink.health",
-      specialization: "Consultant Diabetologist & Internal Medicine",
-      medicalLicenseNumber: "NMC-2019-33814",
-    },
-  },
-  {
-    id: "rx_demo_02",
-    appointmentId: "apt_demo_02",
-    patientId: "usr_demo_patient",
-    doctorId: "usr_demo_doc_2",
-    diagnosis: "Primary Essential Hypertension (Stage 1) - Maintenance Regimen (ICD-10: I10)",
-    medications: JSON.stringify([
-      {
-        name: "Tab. Telma 40 (Telmisartan 40mg)",
-        dosage: "1 Tablet (Oral)",
-        frequency: "1 - 0 - 0",
-        duration: "30 Days (30 Tabs)",
-        timing: "After Breakfast",
-        instructions: "Take once daily in morning with water. Maintain low-sodium diet.",
-      },
-      {
-        name: "Tab. Rosuvas 10 (Rosuvastatin 10mg)",
-        dosage: "1 Tablet (Oral)",
-        frequency: "0 - 0 - 1",
-        duration: "30 Days (30 Tabs)",
-        timing: "After Dinner (Bedtime)",
-        instructions: "Take at night after food. Repeat lipid profile in 6 weeks.",
-      },
-    ]),
-    parsedMedications: [
-      {
-        name: "Tab. Telma 40 (Telmisartan 40mg)",
-        dosage: "1 Tablet (Oral)",
-        frequency: "1 - 0 - 0",
-        duration: "30 Days (30 Tabs)",
-        timing: "After Breakfast",
-        instructions: "Take once daily in morning with water. Maintain low-sodium diet.",
-      },
-      {
-        name: "Tab. Rosuvas 10 (Rosuvastatin 10mg)",
-        dosage: "1 Tablet (Oral)",
-        frequency: "0 - 0 - 1",
-        duration: "30 Days (30 Tabs)",
-        timing: "After Dinner (Bedtime)",
-        instructions: "Take at night after food. Repeat lipid profile in 6 weeks.",
-      },
-    ],
-    notes:
-      "Baseline blood pressure 138/88 mmHg. Advised 30 minutes of daily brisk walking and weekly home BP monitoring.",
-    createdAt: new Date(Date.now() - 86400000 * 4).toISOString(),
-    doctor: {
-      id: "doc_2",
-      name: "Dr. Subham Nayak",
-      email: "dr.subham.nayak@curalink.health",
-      specialization: "Cardiology & Internal Medicine",
-      medicalLicenseNumber: "NMC-2024-88492",
-    },
-  },
-];
-
 function mapRecordToPrescriptionData(
   rec: PrescriptionRecord,
   currentUser?: PatientMeta | null
 ): PrescriptionData {
-  const docName = formatDoctorName(rec.doctor?.name || "Dr. Priya Sharma");
-  const docSpec = rec.doctor?.specialization || "Internal Medicine";
+  const docName = formatDoctorName(rec.doctor?.name || "Attending Physician");
+  const docSpec = rec.doctor?.specialization || "Consultation";
   const patientName = rec.patient?.name || currentUser?.name || "Patient";
   const patientAge = rec.patient?.age || currentUser?.age;
-  const patientGender = rec.patient?.gender || currentUser?.gender || "Male";
+  const patientGender = rec.patient?.gender || currentUser?.gender || "Not specified";
+  const uhidSeed = (rec.patientId || currentUser?.id || "").slice(0, 8).toUpperCase();
 
   return {
     id: rec.id,
@@ -170,47 +87,46 @@ function mapRecordToPrescriptionData(
       name: docName,
       degree: getDoctorQualification(docName, docSpec),
       specialization: docSpec,
-      regNumber: rec.doctor?.medicalLicenseNumber || "NMC-2019-33814",
+      regNumber: rec.doctor?.medicalLicenseNumber || "Verified Clinician",
       council: "National Medical Commission (NMC)",
-      email: rec.doctor?.email || "consultant@curalink.health",
-      phone: "+91 (80) 4122-8900",
+      email: rec.doctor?.email || "Verified CuraLink Clinician",
+      phone: "Verified Telehealth Provider",
       clinicName: "CuraLink Clinical Network",
-      clinicAddress: "CuraLink Partner Clinic, Gurugram / New Delhi NCR, India",
+      clinicAddress: "Online Telehealth Consultation",
     },
     patient: {
       name: patientName,
-      age: patientAge ? `${patientAge} Yrs` : "24 Yrs",
+      age: patientAge ? `${patientAge} Yrs` : "Not recorded",
       gender: patientGender,
-      uhid: `UHID-${(rec.patientId || currentUser?.id || "CL99412").slice(0, 8).toUpperCase()}`,
-      allergies: "No Known Drug Allergies (NKDA)",
-      bloodPressure: "120/80 mmHg",
-      pulse: "72 bpm",
-      spo2: "98%",
-      weight: "68 kg",
+      uhid: uhidSeed ? `UHID-${uhidSeed}` : "UHID-REGISTERED",
+      allergies: "Recorded in chart",
+      bloodPressure: "—",
+      pulse: "—",
+      spo2: "—",
+      weight: "—",
     },
     medications:
       rec.parsedMedications && rec.parsedMedications.length > 0
         ? rec.parsedMedications.map((m) => ({
             name: m.name,
-            dosage: m.dosage || "1 Tablet",
-            frequency: m.frequency || "1 - 0 - 1",
-            duration: m.duration || "5 Days",
-            timing: m.timing || "After Food",
+            dosage: m.dosage || "As directed",
+            frequency: m.frequency || "As directed",
+            duration: m.duration || "As advised",
+            timing: m.timing || "As advised",
             instructions: m.instructions || undefined,
           }))
-        : SAMPLE_REALISTIC_PRESCRIPTION.medications,
+        : [],
     clinicalNotes:
       rec.notes ||
-      "Patient evaluated via video consultation. Course of medication and follow-up instructions explained.",
+      "Consultation completed. Follow prescribed regimen and monitor symptoms.",
     advice: [
-      "Maintain adequate oral hydration (2.5–3L water daily) and rest.",
-      "Complete the full prescribed medication course as directed.",
-      "Seek emergency care (112/108) if symptoms worsen or breathing difficulty develops.",
+      "Complete the prescribed medication schedule as advised by your doctor.",
+      "Book a follow-up consultation if symptoms persist or worsen.",
     ],
-    followUpDate: "Review after 7 days or SOS",
+    followUpDate: "As advised by clinician",
     digitalSignatureHash: `SHA-256: ${rec.id
       .replace(/[^a-f0-9]/gi, "")
-      .padEnd(64, "e8d4f19b78a42bc5103c88019a3d4f8261e479bc3a0182490b41c098df35b49a")
+      .padEnd(64, "0")
       .slice(0, 64)}`,
   };
 }
@@ -221,7 +137,6 @@ export default function MedicalRecordsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedRecord, setSelectedRecord] = useState<PrescriptionRecord | null>(null);
-  const [showDemoRecords, setShowDemoRecords] = useState(false);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -236,7 +151,7 @@ export default function MedicalRecordsPage() {
           setCurrentUser(meRes.data.user || meRes.data);
         }
 
-        if (rxRes?.success && Array.isArray(rxRes.data) && rxRes.data.length > 0) {
+        if (rxRes?.success && Array.isArray(rxRes.data)) {
           const normalized: PrescriptionRecord[] = rxRes.data.map((r: any) => {
             let parsedMeds: Medication[] = [];
             try {
@@ -251,14 +166,11 @@ export default function MedicalRecordsPage() {
             return { ...r, parsedMedications: parsedMeds };
           });
           setRecords(normalized);
-          setShowDemoRecords(false);
         } else {
-          setRecords(DEMO_PRESCRIPTIONS);
-          setShowDemoRecords(true);
+          setRecords([]);
         }
       } catch {
-        setRecords(DEMO_PRESCRIPTIONS);
-        setShowDemoRecords(true);
+        setRecords([]);
       } finally {
         setIsLoading(false);
       }
@@ -268,10 +180,6 @@ export default function MedicalRecordsPage() {
   }, []);
 
   const handleDownloadPdf = async (rec: PrescriptionRecord) => {
-    if (rec.id.startsWith("rx_demo_")) {
-      window.print();
-      return;
-    }
 
     try {
       const token =
@@ -337,11 +245,6 @@ export default function MedicalRecordsPage() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {showDemoRecords && (
-            <span className="inline-flex items-center rounded-full border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-1 text-xs font-medium text-amber-700 dark:text-amber-300">
-              Sample Preview
-            </span>
-          )}
           <span className="inline-flex items-center rounded-full border border-slate-200/80 dark:border-white/[0.1] bg-white dark:bg-[#0B1F33] px-3.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 shadow-2xs">
             {records.length} {records.length === 1 ? "Prescription" : "Prescriptions"}
           </span>
@@ -385,17 +288,15 @@ export default function MedicalRecordsPage() {
               Digital prescriptions issued during consultations are stored here automatically.
             </p>
             <div className="mt-5 flex items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchTerm("");
-                  setRecords(DEMO_PRESCRIPTIONS);
-                  setShowDemoRecords(true);
-                }}
-                className="h-10 px-4.5 rounded-full border border-slate-200 dark:border-white/[0.12] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.06] cursor-pointer"
-              >
-                Load Sample Rx
-              </button>
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm("")}
+                  className="h-10 px-4.5 rounded-full border border-slate-200 dark:border-white/[0.12] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.06] cursor-pointer"
+                >
+                  Clear Search
+                </button>
+              )}
               <Link
                 href="/find-doctor"
                 className="inline-flex items-center h-10 px-5 rounded-full bg-[#006D77] hover:bg-[#005860] text-xs font-medium text-white shadow-sm"
@@ -407,8 +308,8 @@ export default function MedicalRecordsPage() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {filteredRecords.map((rec) => {
-              const docName = formatDoctorName(rec.doctor?.name || "Dr. Priya Sharma");
-              const docSpec = rec.doctor?.specialization || "Internal Medicine";
+              const docName = formatDoctorName(rec.doctor?.name || "Attending Physician");
+              const docSpec = rec.doctor?.specialization || "Consultation";
               const avatarUrl = getDoctorAvatar(docName);
               const medsCount = rec.parsedMedications?.length || 0;
 
@@ -438,7 +339,9 @@ export default function MedicalRecordsPage() {
                             {docSpec}
                           </p>
                           <p className="text-[11px] font-mono text-slate-400">
-                            NMC Reg: {rec.doctor?.medicalLicenseNumber || "NMC-2019-33814"}
+                            {rec.doctor?.medicalLicenseNumber
+                              ? `NMC Reg: ${rec.doctor.medicalLicenseNumber}`
+                              : "Verified CuraLink Clinician"}
                           </p>
                         </div>
                       </div>
@@ -504,17 +407,8 @@ export default function MedicalRecordsPage() {
                       onClick={() => handleDownloadPdf(rec)}
                       className="flex-1 inline-flex items-center justify-center gap-1.5 h-10 rounded-full bg-[#006D77] hover:bg-[#005860] text-xs font-medium text-white shadow-[0_4px_14px_-3px_rgba(0,109,119,0.4)] transition-all cursor-pointer"
                     >
-                      {rec.id.startsWith("rx_demo_") ? (
-                        <>
-                          <Printer className="h-3.5 w-3.5" />
-                          <span>Print / PDF</span>
-                        </>
-                      ) : (
-                        <>
-                          <Download className="h-3.5 w-3.5" />
-                          <span>Download PDF</span>
-                        </>
-                      )}
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Download PDF</span>
                     </button>
                   </div>
                 </div>

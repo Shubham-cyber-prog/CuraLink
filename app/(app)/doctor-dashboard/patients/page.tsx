@@ -43,77 +43,21 @@ export default function DoctorPatientsPage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [riskFilter, setRiskFilter] = useState<"ALL" | "High" | "Moderate" | "Low">("ALL");
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   const fetchPatients = useCallback(async () => {
+    setFetchError(null);
     try {
       const res = await api.get<PatientItem[]>("/doctor/me/patients?limit=100");
       if (res?.success && Array.isArray(res.data)) {
         setPatients(res.data);
+      } else {
+        setPatients([]);
+        setFetchError(res?.message || "Unable to load patient records from the database.");
       }
-    } catch {
-      // Sample clinical patients fallback
-      setPatients([
-        {
-          id: "PAT-001",
-          name: "Aarav Sharma",
-          age: 42,
-          gender: "Male",
-          email: "aarav.sharma@example.com",
-          phone: "+91 98765 43210",
-          lastVisit: "Today · 10:30 AM",
-          primaryCondition: "Essential Hypertension (Stage 1)",
-          riskLevel: "Moderate",
-          totalVisits: 6,
-        },
-        {
-          id: "PAT-002",
-          name: "Pooja Verma",
-          age: 31,
-          gender: "Female",
-          email: "pooja.v@example.com",
-          phone: "+91 98123 45678",
-          lastVisit: "Today · 11:45 AM",
-          primaryCondition: "Allergic Bronchitis",
-          riskLevel: "Low",
-          totalVisits: 3,
-        },
-        {
-          id: "PAT-003",
-          name: "Devansh Reddy",
-          age: 58,
-          gender: "Male",
-          email: "devansh.r@example.com",
-          phone: "+91 97654 32109",
-          lastVisit: "Yesterday · 04:45 PM",
-          primaryCondition: "Type 2 Diabetes Mellitus + CAD",
-          riskLevel: "High",
-          totalVisits: 14,
-        },
-        {
-          id: "PAT-004",
-          name: "Meenakshi Iyer",
-          age: 27,
-          gender: "Female",
-          email: "meenakshi.i@example.com",
-          phone: "+91 98901 23456",
-          lastVisit: "Yesterday · 02:30 PM",
-          primaryCondition: "Hypothyroidism & Migraine",
-          riskLevel: "Low",
-          totalVisits: 4,
-        },
-        {
-          id: "PAT-005",
-          name: "Karan Malhotra",
-          age: 64,
-          gender: "Male",
-          email: "karan.m@example.com",
-          phone: "+91 99112 33445",
-          lastVisit: "24 Oct · 12:00 PM",
-          primaryCondition: "Dyslipidemia & Chronic Renal Watch",
-          riskLevel: "High",
-          totalVisits: 18,
-        },
-      ]);
+    } catch (err: any) {
+      setPatients([]);
+      setFetchError(err?.message || "Could not connect to the patient registry server. Please retry.");
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -201,6 +145,23 @@ export default function DoctorPatientsPage() {
             </button>
           </div>
         </div>
+
+        {/* Error Banner */}
+        {fetchError && (
+          <div className="rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-xs font-semibold text-rose-700 dark:text-rose-200 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+              <span>{fetchError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleRefresh}
+              className="px-3 py-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         {/* ── 2. RISK FILTER TABS ── */}
         <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">

@@ -17,6 +17,7 @@ import adminRoutes from './routes/admin.routes';
 import messageRoutes from './routes/message.routes';
 import webhookRoutes from './routes/webhook.routes';
 import labRoutes from './routes/lab.routes';
+import notificationRoutes from './routes/notification.routes';
 import { errorHandler } from './middleware/error.middleware';
 import helmet from 'helmet';
 import compression from 'compression';
@@ -183,6 +184,7 @@ app.use('/api/messages', messageRoutes);
 app.use('/api/webhooks', webhookRoutes);
 app.use('/api/lab', labRoutes);
 app.use('/api/labs', labRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 // Root endpoint
 app.get('/', (req: Request, res: Response) => {

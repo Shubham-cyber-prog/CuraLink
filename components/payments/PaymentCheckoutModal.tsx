@@ -73,7 +73,7 @@ export function PaymentCheckoutModal({
   onSuccess,
 }: PaymentCheckoutModalProps) {
   const [method, setMethod] = useState<"UPI" | "CARD" | "NETBANKING">("UPI");
-  const [upiId, setUpiId] = useState("subham@okaxis");
+  const [upiId, setUpiId] = useState("");
   const [cardNumber, setCardNumber] = useState("");
   const [cardHolder, setCardHolder] = useState("");
   const [cardExpiry, setCardExpiry] = useState("");

@@ -123,12 +123,9 @@ export default function DashboardPage() {
         if (aptRes?.success && Array.isArray(aptRes.data)) {
           const todayStr = getTodayIST();
           const mapped: AppointmentSummary[] = aptRes.data.map((apt: any) => {
-            const rawDocName = apt.doctor?.name || "Dr. Priya Sharma";
-            const isFictional = rawDocName.toLowerCase().includes("gregory house");
-            const safeDocName = isFictional ? "Dr. Priya Sharma" : formatDoctorName(rawDocName);
-            const specialty = isFictional
-              ? "Consultant Diabetologist & Internal Medicine"
-              : apt.doctor?.specialty || apt.doctor?.specialization || "Internal Medicine";
+            const safeDocName = formatDoctorName(apt.doctor?.name || "Attending Specialist");
+            const specialty =
+              apt.doctor?.specialty || apt.doctor?.specialization || "Specialist Consultation";
 
             return {
               id: apt.id,
@@ -136,8 +133,8 @@ export default function DashboardPage() {
               doctorName: safeDocName,
               specialty,
               qualification: getDoctorQualification(safeDocName, specialty),
-              licenseNumber: apt.doctor?.medicalLicenseNumber || "NMC-2019-33814",
-              consultationFee: apt.doctor?.consultationFee || 650,
+              licenseNumber: apt.doctor?.medicalLicenseNumber || "Verified Clinician",
+              consultationFee: apt.doctor?.consultationFee || 0,
               date: apt.date,
               time: apt.time,
               status: (apt.status || "PENDING").toUpperCase(),
@@ -170,8 +167,8 @@ export default function DashboardPage() {
             return {
               id: rx.id,
               diagnosis: rx.diagnosis || "General Consultation",
-              doctorName: formatDoctorName(rx.doctor?.name || "Dr. Priya Sharma"),
-              doctorSpecialty: rx.doctor?.specialization || "Internal Medicine",
+              doctorName: formatDoctorName(rx.doctor?.name || "Attending Physician"),
+              doctorSpecialty: rx.doctor?.specialization || "Consultation",
               createdAt: rx.createdAt ? formatDateIST(rx.createdAt) : "Recent",
               medCount: meds.length,
               pdfUrl: rx.pdfUrl,
@@ -211,7 +208,9 @@ export default function DashboardPage() {
   }
 
   const firstName = (user?.name || "Patient").trim().split(" ")[0];
-  const patientCode = `CL-${(user?.id || "84920").replace(/[^a-zA-Z0-9]/g, "").slice(0, 5).toUpperCase()}`;
+  const patientCode = user?.id
+    ? `CL-${user.id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 5).toUpperCase()}`
+    : "CL-NEW";
   const primaryAppointment = appointments[0] || null;
   const secondaryAppointments = appointments.slice(1, 3);
 
@@ -220,50 +219,59 @@ export default function DashboardPage() {
       ? vitalsSummary.timeSeries[vitalsSummary.timeSeries.length - 1]
       : null;
 
-  const systolic = latestVital?.systolicBp ?? 120;
-  const diastolic = latestVital?.diastolicBp ?? 80;
-  const pulse = latestVital?.heartRate ?? 72;
-  const glucose = latestVital?.bloodGlucose ?? 95;
-  const spO2 = latestVital?.spO2 ?? 98;
-  const vitalTime = formatRelativeTimestamp(latestVital?.recordedAt || latestVital?.createdAt);
+  const systolic = latestVital?.systolicBp ?? null;
+  const diastolic = latestVital?.diastolicBp ?? null;
+  const pulse = latestVital?.heartRate ?? null;
+  const glucose = latestVital?.bloodGlucose ?? null;
+  const spO2 = latestVital?.spO2 ?? null;
+  const vitalTime = latestVital
+    ? formatRelativeTimestamp(latestVital?.recordedAt || latestVital?.createdAt)
+    : "No vitals logged yet";
 
   const vitalCards = [
     {
       label: "Blood Pressure",
-      value: `${systolic}/${diastolic}`,
-      unit: "mmHg",
-      status: systolic < 130 && diastolic < 85 ? "Normal" : "Elevated",
-      isNormal: systolic < 130 && diastolic < 85,
+      value: systolic !== null && diastolic !== null ? `${systolic}/${diastolic}` : "--/--",
+      unit: systolic !== null ? "mmHg" : "",
+      status:
+        systolic !== null && diastolic !== null
+          ? systolic < 130 && diastolic < 85
+            ? "Normal"
+            : "Elevated"
+          : "Not Logged",
+      isNormal: systolic !== null && diastolic !== null ? systolic < 130 && diastolic < 85 : true,
       refRange: "Ref: <120/80 mmHg",
       icon: Heart,
       iconBg: "bg-rose-50 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400",
     },
     {
       label: "Heart Rate",
-      value: `${pulse}`,
-      unit: "bpm",
-      status: pulse >= 60 && pulse <= 100 ? "Normal" : "Review",
-      isNormal: pulse >= 60 && pulse <= 100,
+      value: pulse !== null ? `${pulse}` : "--",
+      unit: pulse !== null ? "bpm" : "",
+      status:
+        pulse !== null ? (pulse >= 60 && pulse <= 100 ? "Normal" : "Review") : "Not Logged",
+      isNormal: pulse !== null ? pulse >= 60 && pulse <= 100 : true,
       refRange: "Ref: 60–100 bpm",
       icon: Activity,
       iconBg: "bg-[#006D77]/10 text-[#006D77] dark:bg-[#83C5BE]/15 dark:text-[#83C5BE]",
     },
     {
       label: "Fasting Blood Sugar",
-      value: `${glucose}`,
-      unit: "mg/dL",
-      status: glucose >= 70 && glucose <= 100 ? "Normal" : "Monitor",
-      isNormal: glucose >= 70 && glucose <= 100,
+      value: glucose !== null ? `${glucose}` : "--",
+      unit: glucose !== null ? "mg/dL" : "",
+      status:
+        glucose !== null ? (glucose >= 70 && glucose <= 100 ? "Normal" : "Monitor") : "Not Logged",
+      isNormal: glucose !== null ? glucose >= 70 && glucose <= 100 : true,
       refRange: "Ref: 70–100 mg/dL",
       icon: Droplets,
       iconBg: "bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-400",
     },
     {
       label: "Oxygen Saturation",
-      value: `${spO2}`,
-      unit: "%",
-      status: spO2 >= 95 ? "Normal" : "Low",
-      isNormal: spO2 >= 95,
+      value: spO2 !== null ? `${spO2}` : "--",
+      unit: spO2 !== null ? "%" : "",
+      status: spO2 !== null ? (spO2 >= 95 ? "Normal" : "Low") : "Not Logged",
+      isNormal: spO2 !== null ? spO2 >= 95 : true,
       refRange: "Ref: 95–100%",
       icon: Wind,
       iconBg: "bg-sky-50 text-sky-600 dark:bg-sky-950/50 dark:text-sky-400",

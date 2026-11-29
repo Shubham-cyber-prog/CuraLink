@@ -54,6 +54,7 @@ interface ChatContact {
   date?: string;
   time?: string;
   status?: string;
+  unreadCount?: number;
 }
 
 function parseMessageContent(raw: string): { text: string; attachment?: MedicalAttachment } {
@@ -81,42 +82,12 @@ function formatAttachmentMessage(text: string, attachment?: MedicalAttachment): 
   });
 }
 
-const PRESET_ATTACHMENTS: MedicalAttachment[] = [
-  {
-    type: "DOCUMENT",
-    name: "Complete_Blood_Count_Report.pdf",
-    url: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-    size: "1.2 MB",
-    mimeType: "application/pdf",
-  },
-  {
-    type: "IMAGE",
-    name: "Prescription_Scan_DrRamesh.jpg",
-    url: "https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?auto=format&fit=crop&w=800&q=80",
-    size: "820 KB",
-    mimeType: "image/jpeg",
-  },
-  {
-    type: "DOCUMENT",
-    name: "Cardiology_ECG_Analysis.pdf",
-    url: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-    size: "2.4 MB",
-    mimeType: "application/pdf",
-  },
-  {
-    type: "IMAGE",
-    name: "Skin_Rash_Examination.jpg",
-    url: "https://images.unsplash.com/photo-1584515979956-d9f6e5d09982?auto=format&fit=crop&w=800&q=80",
-    size: "940 KB",
-    mimeType: "image/jpeg",
-  },
-];
-
 export default function MessagesPage() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [contacts, setContacts] = useState<ChatContact[]>([]);
   const [selectedContact, setSelectedContact] = useState<ChatContact | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [realRxAttachments, setRealRxAttachments] = useState<MedicalAttachment[]>([]);
   const [input, setInput] = useState("");
   const [contactSearch, setContactSearch] = useState("");
   const [isLoading, setIsLoading] = useState(true);
@@ -144,6 +115,21 @@ export default function MessagesPage() {
         if (!mounted) return;
         setCurrentUser(user);
 
+        const queryApptId =
+          typeof window !== "undefined"
+            ? new URLSearchParams(window.location.search).get("appointmentId")
+            : null;
+
+        const convRes = await api.get("/messages/conversations?limit=50").catch(() => null);
+        const unreadMap: Record<string, number> = {};
+        if (convRes?.success && Array.isArray(convRes.data)) {
+          for (const conv of convRes.data) {
+            if (conv.appointmentId) {
+              unreadMap[conv.appointmentId] = conv.unreadCount || 0;
+            }
+          }
+        }
+
         if (user.role === "DOCTOR") {
           const apptRes = await api.get("/doctor/me/appointments");
           if (apptRes?.success && Array.isArray(apptRes.data) && mounted) {
@@ -158,18 +144,40 @@ export default function MessagesPage() {
                   date: a.date,
                   time: a.time,
                   status: (a.status || "PENDING").toUpperCase(),
+                  unreadCount: unreadMap[a.id] || 0,
                 });
               }
             }
             const list = Array.from(map.values());
             setContacts(list);
-            if (list.length > 0) setSelectedContact(list[0]);
+            const matched = queryApptId
+              ? list.find((c) => c.appointmentId === queryApptId)
+              : undefined;
+            if (matched) setSelectedContact(matched);
+            else if (list.length > 0) setSelectedContact(list[0]);
           }
         } else {
-          const [apptRes, docRes] = await Promise.all([
+          const [apptRes, docRes, rxRes] = await Promise.all([
             api.get("/appointments/my-appointments").catch(() => null),
             api.get("/doctors/verified").catch(() => null),
+            api.get("/prescriptions/my-prescriptions").catch(() => null),
           ]);
+
+          if (rxRes?.success && Array.isArray(rxRes.data) && mounted) {
+            const rxAttachList: MedicalAttachment[] = rxRes.data.slice(0, 3).map((rx: any) => {
+              const diag = (rx.diagnosis || "E-Prescription").slice(0, 34);
+              const summaryContent = `Diagnosis: ${rx.diagnosis || "Consultation"}\nDoctor: ${rx.doctor?.name || "Attending Physician"}\nNotes: ${rx.notes || "As prescribed"}`;
+              const dataUri = `data:text/plain;charset=utf-8,${encodeURIComponent(summaryContent)}`;
+              return {
+                type: "DOCUMENT" as const,
+                name: `Rx_${diag.replace(/[^a-zA-Z0-9]+/g, "_")}.${rx.pdfUrl ? "pdf" : "txt"}`,
+                url: rx.pdfUrl || dataUri,
+                size: rx.pdfUrl ? "Verified E-Rx PDF" : "Clinical Rx Summary",
+                mimeType: rx.pdfUrl ? "application/pdf" : "text/plain",
+              };
+            });
+            setRealRxAttachments(rxAttachList);
+          }
 
           const docMap: Record<string, any> = {};
           if (docRes?.success && Array.isArray(docRes.data)) {
@@ -190,26 +198,35 @@ export default function MessagesPage() {
             for (const a of sorted) {
               const doc = a.doctor || docMap[a.doctorId] || {};
               const docId = a.doctorId;
-              const rawName = a.doctorName || doc?.name || doc?.user?.name || "Dr. Priya Sharma";
-              const safeName = rawName.toLowerCase().includes("gregory house")
-                ? "Dr. Priya Sharma"
-                : formatDoctorName(rawName);
+              const safeName = formatDoctorName(
+                a.doctorName || doc?.name || doc?.user?.name || "Attending Specialist"
+              );
               if (!map.has(docId)) {
                 map.set(docId, {
                   id: docId,
                   name: safeName,
-                  subtitle: a.doctorSpecialty || doc?.specialty || doc?.specialization || "Internal Medicine",
-                  avatarUrl: doc?.avatarUrl || doc?.user?.avatarUrl || getDoctorAvatar(safeName, doc?.photoUrl),
+                  subtitle:
+                    a.doctorSpecialty ||
+                    doc?.specialty ||
+                    doc?.specialization ||
+                    "Specialist Consultation",
+                  avatarUrl:
+                    doc?.avatarUrl || doc?.user?.avatarUrl || getDoctorAvatar(safeName, doc?.photoUrl),
                   appointmentId: a.id,
                   date: a.date,
                   time: a.time,
                   status: (a.status || "PENDING").toUpperCase(),
+                  unreadCount: unreadMap[a.id] || 0,
                 });
               }
             }
             const list = Array.from(map.values());
             setContacts(list);
-            if (list.length > 0) setSelectedContact(list[0]);
+            const matched = queryApptId
+              ? list.find((c) => c.appointmentId === queryApptId)
+              : undefined;
+            if (matched) setSelectedContact(matched);
+            else if (list.length > 0) setSelectedContact(list[0]);
           }
         }
       } catch (err) {
@@ -256,6 +273,9 @@ export default function MessagesPage() {
             };
           });
           setMessages(mapped);
+          setContacts((prev) =>
+            prev.map((c) => (c.appointmentId === apptId ? { ...c, unreadCount: 0 } : c))
+          );
         }
       } catch {
         // Silent polling retry
@@ -270,19 +290,30 @@ export default function MessagesPage() {
     };
   }, [selectedContact?.appointmentId, currentUser?.id]);
 
-  // 3. Handle file selection from local device
+  // 3. Handle file selection from local device (3.5 MB limit for encrypted JSON transport)
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    if (file.size > 3.5 * 1024 * 1024) {
+      setSendError("Attachment exceeds 3.5 MB limit. Please upload a smaller image or PDF.");
+      e.target.value = "";
+      return;
+    }
+
+    setSendError(null);
     const isImg = file.type.startsWith("image/");
     const reader = new FileReader();
     reader.onload = () => {
+      const sizeText =
+        file.size >= 1024 * 1024
+          ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(file.size / 1024))} KB`;
       setSelectedAttachment({
         type: isImg ? "IMAGE" : "DOCUMENT",
         name: file.name,
         url: reader.result as string,
-        size: `${(file.size / 1024).toFixed(0)} KB`,
+        size: sizeText,
         mimeType: file.type,
       });
     };
@@ -467,9 +498,16 @@ export default function MessagesPage() {
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-[#0B1F33] dark:text-white truncate">
-                        {c.name}
-                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-semibold text-[#0B1F33] dark:text-white truncate">
+                          {c.name}
+                        </p>
+                        {(c.unreadCount ?? 0) > 0 && (
+                          <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#006D77] px-1.5 text-[10px] font-bold text-white">
+                            {c.unreadCount}
+                          </span>
+                        )}
+                      </div>
                       <p className="text-xs text-[#006D77] dark:text-[#83C5BE] truncate">
                         {c.subtitle}
                       </p>
@@ -584,6 +622,7 @@ export default function MessagesPage() {
                         {m.attachment?.type === "DOCUMENT" && (
                           <a
                             href={m.attachment.url}
+                            download={m.attachment.name}
                             target="_blank"
                             rel="noopener noreferrer"
                             className={`flex items-center gap-3 p-2.5 rounded-xl mb-2 border transition-colors ${
@@ -597,7 +636,7 @@ export default function MessagesPage() {
                             </div>
                             <div className="min-w-0 flex-1">
                               <p className="text-xs font-bold truncate">{m.attachment.name}</p>
-                              <p className="text-[10px] opacity-75">{m.attachment.size || "PDF Document"}</p>
+                              <p className="text-[10px] opacity-75">{m.attachment.size || "Document"}</p>
                             </div>
                             <Download className="h-4 w-4 shrink-0 opacity-80" />
                           </a>
@@ -652,21 +691,27 @@ export default function MessagesPage() {
                 </div>
               )}
 
-              {/* Quick Attachments & Replies Bar */}
+              {/* Real Attachments & Quick Replies Bar */}
               <div className="px-4 pt-2 pb-1 bg-white dark:bg-[#0B1F33] border-t border-slate-100 dark:border-white/[0.06] flex items-center gap-2 overflow-x-auto">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
-                  Quick Attach:
-                </span>
-                {PRESET_ATTACHMENTS.map((preset) => (
+                <button
+                  type="button"
+                  disabled={isSending}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="whitespace-nowrap shrink-0 rounded-full border border-teal-200/80 dark:border-teal-800/80 bg-teal-50/70 dark:bg-teal-950/40 px-3 py-1 text-[11px] font-semibold text-[#006D77] dark:text-[#83C5BE] hover:bg-teal-100 transition-colors flex items-center gap-1 cursor-pointer"
+                >
+                  <Paperclip className="h-3 w-3" />
+                  <span>Attach File / Report</span>
+                </button>
+                {realRxAttachments.map((rxAttach) => (
                   <button
-                    key={preset.name}
+                    key={rxAttach.name}
                     type="button"
                     disabled={isSending}
-                    onClick={() => setSelectedAttachment(preset)}
-                    className="whitespace-nowrap shrink-0 rounded-full border border-teal-200/80 dark:border-teal-800/80 bg-teal-50/70 dark:bg-teal-950/40 px-3 py-1 text-[11px] font-semibold text-[#006D77] dark:text-[#83C5BE] hover:bg-teal-100 transition-colors flex items-center gap-1 cursor-pointer"
+                    onClick={() => setSelectedAttachment(rxAttach)}
+                    className="whitespace-nowrap shrink-0 rounded-full border border-emerald-200/80 dark:border-emerald-800/80 bg-emerald-50/70 dark:bg-emerald-950/40 px-3 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 transition-colors flex items-center gap-1 cursor-pointer"
                   >
-                    {preset.type === "IMAGE" ? <ImageIcon className="h-3 w-3" /> : <FileText className="h-3 w-3" />}
-                    <span>{preset.name.split("_")[0]}</span>
+                    <FileText className="h-3 w-3" />
+                    <span>Share {rxAttach.name.replace(/\.(pdf|txt)$/i, "").slice(0, 22)}</span>
                   </button>
                 ))}
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0 ml-1">

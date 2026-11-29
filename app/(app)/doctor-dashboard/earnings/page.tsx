@@ -98,19 +98,20 @@ export default function DoctorEarningsPage() {
   const [withdrawSuccess, setWithdrawSuccess] = useState(false);
   const [settlementReference, setSettlementReference] = useState<string | null>(null);
   const [hoveredPointIndex, setHoveredPointIndex] = useState<number | null>(null);
-  const [lastSyncedAt, setLastSyncedAt] = useState<string>("Just now");
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>("Syncing...");
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   // Doctor Payout, Custom UPI VPA & Hospital Billing Settings State
   const [payoutConfig, setPayoutConfig] = useState<DoctorPayoutConfig>({
-    payoutUpiId: "curalink.health@okaxis",
-    hospitalName: "Apollo Multi-Speciality Hospital",
-    clinicAddress: "South OPD Wing, New Delhi",
+    payoutUpiId: "",
+    hospitalName: "",
+    clinicAddress: "",
     payoutMode: "DIRECT_UPI",
-    bankName: "HDFC Bank Ltd.",
-    bankAccountNumber: "501009283741",
-    bankIfsc: "HDFC0001242",
-    bankAccountName: "Attending Specialist",
-    consultationFee: 500,
+    bankName: "",
+    bankAccountNumber: "",
+    bankIfsc: "",
+    bankAccountName: "",
+    consultationFee: 0,
   });
   const [isEditingPayout, setIsEditingPayout] = useState(false);
   const [isSavingPayout, setIsSavingPayout] = useState(false);
@@ -119,78 +120,19 @@ export default function DoctorEarningsPage() {
 
   const [data, setData] = useState<EarningsData>({
     period: "7d",
-    grossEarnings: 18500,
-    netEarnings: 17575,
-    consultationCount: 37,
-    avgFee: 500,
-    pendingPayout: 7850,
-    platformFeePercent: 5,
-    chartData: [
-      { label: "Mon", amount: 2200, visits: 4 },
-      { label: "Tue", amount: 3300, visits: 6 },
-      { label: "Wed", amount: 2600, visits: 5 },
-      { label: "Thu", amount: 4100, visits: 8 },
-      { label: "Fri", amount: 2900, visits: 6 },
-      { label: "Sat", amount: 2100, visits: 5 },
-      { label: "Sun", amount: 1300, visits: 3 },
-    ],
+    grossEarnings: 0,
+    netEarnings: 0,
+    consultationCount: 0,
+    avgFee: 0,
+    pendingPayout: 0,
+    platformFeePercent: 0,
+    chartData: [],
     breakdown: {
-      video: { percent: 68, amount: 12580 },
-      clinic: { percent: 24, amount: 4440 },
-      followup: { percent: 8, amount: 1480 },
+      video: { percent: 0, amount: 0 },
+      clinic: { percent: 0, amount: 0 },
+      followup: { percent: 0, amount: 0 },
     },
-    recentTransactions: [
-      {
-        id: "TXN-9042",
-        patientName: "Aarav Sharma",
-        amount: 500,
-        date: "Today",
-        time: "11:15 AM",
-        method: "UPI · Google Pay",
-        status: "SETTLED",
-        consultationType: "HD Video Consult",
-      },
-      {
-        id: "TXN-9038",
-        patientName: "Pooja Verma",
-        amount: 800,
-        date: "Today",
-        time: "10:00 AM",
-        method: "UPI · PhonePe",
-        status: "SETTLED",
-        consultationType: "In-Clinic Visit",
-      },
-      {
-        id: "TXN-8994",
-        patientName: "Devansh Reddy",
-        amount: 500,
-        date: "Yesterday",
-        time: "04:45 PM",
-        method: "Paytm UPI",
-        status: "SETTLED",
-        consultationType: "HD Video Consult",
-      },
-      {
-        id: "TXN-8971",
-        patientName: "Meenakshi Iyer",
-        amount: 500,
-        date: "Yesterday",
-        time: "02:30 PM",
-        method: "Visa Card •• 4128",
-        status: "SETTLED",
-        consultationType: "HD Video Consult",
-      },
-      {
-        id: "TXN-8920",
-        patientName: "Karan Malhotra",
-        amount: 800,
-        date: "24 Oct",
-        time: "12:00 PM",
-        method: "UPI · BHIM",
-        status: "SETTLED",
-        consultationType: "In-Clinic Visit",
-      },
-    ],
+    recentTransactions: [],
   });
 
   const fetchEarnings = useCallback(async (selectedPeriod: PeriodType, isBackground = false) => {
@@ -199,11 +141,14 @@ export default function DoctorEarningsPage() {
       const res = await api.get<EarningsData>(`/doctor/me/earnings?period=${selectedPeriod}`);
       if (res?.success && res.data) {
         setData(res.data);
+        setFetchError(null);
         const now = new Date();
         setLastSyncedAt(now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+      } else {
+        setFetchError(res?.message || "Failed to load live earnings from the database.");
       }
-    } catch {
-      // Use fallback gracefully
+    } catch (err: any) {
+      setFetchError(err?.message || "Unable to connect to live earnings server.");
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -448,6 +393,23 @@ export default function DoctorEarningsPage() {
           </div>
         </div>
 
+        {/* Error Notification */}
+        {fetchError && (
+          <div className="rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-4 text-xs font-semibold text-rose-700 dark:text-rose-200 flex items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <AlertCircle className="h-4 w-4 text-rose-600 shrink-0" />
+              <span>{fetchError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleRefresh}
+              className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
         {/* Withdrawal Success Notification */}
         <AnimatePresence>
           {withdrawSuccess && (
@@ -459,7 +421,7 @@ export default function DoctorEarningsPage() {
             >
               <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
               <span>
-                Instant payout successfully dispatched via IMPS to your HDFC Bank account (•••• 8492). Settlement reference ID: {settlementReference}.
+                Instant payout successfully dispatched to {payoutConfig.bankName ? `${payoutConfig.bankName} (${payoutConfig.bankAccountNumber ? "•••• " + payoutConfig.bankAccountNumber.slice(-4) : "Configured Account"})` : payoutConfig.payoutUpiId || "your configured payout account"}. Settlement reference ID: {settlementReference}.
               </span>
             </motion.div>
           )}
@@ -477,7 +439,7 @@ export default function DoctorEarningsPage() {
                 Net Take-Home Pay
               </span>
               <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold text-white">
-                95% Net
+                {100 - (data.platformFeePercent || 0)}% Net
               </span>
             </div>
             <div>
@@ -935,10 +897,11 @@ export default function DoctorEarningsPage() {
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
                   <p className="flex items-center gap-1 font-mono text-slate-700 dark:text-slate-300">
                     <Smartphone className="h-3 w-3 text-[#006D77]" />
-                    <span>UPI VPA: {payoutConfig.payoutUpiId}</span>
+                    <span>UPI VPA: {payoutConfig.payoutUpiId || "Not configured"}</span>
                   </p>
                   <p className="truncate">
-                    Bank: {payoutConfig.bankName} (•••• {payoutConfig.bankAccountNumber.slice(-4) || "8492"}) &bull; Fee: ₹{payoutConfig.consultationFee}
+                    Bank: {payoutConfig.bankName || "Not configured"}
+                    {payoutConfig.bankAccountNumber ? ` (•••• ${payoutConfig.bankAccountNumber.slice(-4)})` : ""} &bull; Fee: ₹{payoutConfig.consultationFee || data.avgFee || 0}
                   </p>
                 </div>
               </div>

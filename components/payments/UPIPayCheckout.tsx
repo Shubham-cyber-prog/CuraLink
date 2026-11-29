@@ -65,7 +65,7 @@ export function UPIPayCheckout({
   doctorName,
   onPaymentSuccess,
   onEnsureAppointment,
-  defaultUpiId = "patient@okaxis",
+  defaultUpiId = "",
   onUpiIdChange,
 }: UPIPayCheckoutProps) {
   const [activeTab, setActiveTab] = useState<"qr" | "intent" | "manual">("qr");
@@ -325,41 +325,59 @@ export function UPIPayCheckout({
             Tap your preferred UPI app to open checkout directly with ₹{amount} locked:
           </p>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            {[
-              {
-                name: "PhonePe",
-                color: "bg-[#5f259f] hover:bg-[#52208a] text-white",
-                link: qrData?.intentLinks.phonepe || `phonepe://pay?pa=curalink.health@okaxis&am=${amount}`,
-              },
-              {
-                name: "Google Pay",
-                color: "bg-[#1a73e8] hover:bg-[#1557b0] text-white",
-                link: qrData?.intentLinks.gpay || `tez://upi/pay?pa=curalink.health@okaxis&am=${amount}`,
-              },
-              {
-                name: "Paytm",
-                color: "bg-[#002e6e] hover:bg-[#002253] text-white",
-                link: qrData?.intentLinks.paytm || `paytmmp://pay?pa=curalink.health@okaxis&am=${amount}`,
-              },
-              {
-                name: "BHIM / Any UPI",
-                color: "bg-[#006D77] hover:bg-[#005860] text-white",
-                link: qrData?.intentLinks.generic || qrData?.upiUri || `upi://pay?pa=curalink.health@okaxis&am=${amount}`,
-              },
-            ].map((app) => (
-              <a
-                key={app.name}
-                href={app.link}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={`flex items-center justify-between p-3 rounded-xl text-xs font-semibold transition-all shadow-xs cursor-pointer ${app.color}`}
-              >
-                <span>{app.name}</span>
-                <ExternalLink className="h-3.5 w-3.5 opacity-80" />
-              </a>
-            ))}
-          </div>
+          {!qrData ? (
+            <div className="py-6 text-center space-y-2">
+              <p className="text-xs text-slate-500">
+                {isLoadingQR ? "Fetching doctor UPI merchant intent links..." : "Generate the locked merchant intent links to launch your UPI app."}
+              </p>
+              {!isLoadingQR && (
+                <button
+                  type="button"
+                  onClick={() => fetchUPIQRCode()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#006D77] text-white text-xs font-semibold cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Load App Payment Links</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2.5">
+              {[
+                {
+                  name: "PhonePe",
+                  color: "bg-[#5f259f] hover:bg-[#52208a] text-white",
+                  link: qrData.intentLinks.phonepe,
+                },
+                {
+                  name: "Google Pay",
+                  color: "bg-[#1a73e8] hover:bg-[#1557b0] text-white",
+                  link: qrData.intentLinks.gpay,
+                },
+                {
+                  name: "Paytm",
+                  color: "bg-[#002e6e] hover:bg-[#002253] text-white",
+                  link: qrData.intentLinks.paytm,
+                },
+                {
+                  name: "BHIM / Any UPI",
+                  color: "bg-[#006D77] hover:bg-[#005860] text-white",
+                  link: qrData.intentLinks.generic || qrData.upiUri,
+                },
+              ].map((app) => (
+                <a
+                  key={app.name}
+                  href={app.link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`flex items-center justify-between p-3 rounded-xl text-xs font-semibold transition-all shadow-xs cursor-pointer ${app.color}`}
+                >
+                  <span>{app.name}</span>
+                  <ExternalLink className="h-3.5 w-3.5 opacity-80" />
+                </a>
+              ))}
+            </div>
+          )}
 
           <p className="text-[11px] text-slate-500 text-center pt-1">
             After completing payment in your UPI app, click &quot;Verify Payment&quot; below.

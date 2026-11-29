@@ -38,12 +38,17 @@ export function QuickPatientChartDrawer({
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  const [aiBrief, setAiBrief] = useState<any>(null);
+  const [aiBriefLoading, setAiBriefLoading] = useState(false);
+  const [aiBriefError, setAiBriefError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!patientId) return;
     let active = true;
     setLoading(true);
     setError(null);
+    setAiBrief(null);
+    setAiBriefError(null);
     api
       .get(`/doctor/me/patients/${patientId}`)
       .then((res) => {
@@ -72,6 +77,24 @@ export function QuickPatientChartDrawer({
   const consultations = data?.consultations || [];
   const prescriptions = data?.prescriptions || [];
   const aiInsights = data?.aiVitalsInsights || null;
+
+  const handleGenerateBrief = async () => {
+    if (!patientId || aiBriefLoading) return;
+    setAiBriefLoading(true);
+    setAiBriefError(null);
+    try {
+      const res = await api.post(`/doctor/me/patients/${patientId}/ai-brief`, {});
+      if (res?.success && res.data) {
+        setAiBrief(res.data);
+      } else {
+        setAiBriefError(res?.message || "Unable to generate clinical brief.");
+      }
+    } catch (err: any) {
+      setAiBriefError(err?.message || "AI Clinical Brief unavailable.");
+    } finally {
+      setAiBriefLoading(false);
+    }
+  };
 
   return (
     <AnimatePresence>
@@ -228,6 +251,53 @@ export function QuickPatientChartDrawer({
                       <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-700 p-4 text-center text-xs text-slate-500">
                         No vitals logged by this patient yet.
                       </div>
+                    )}
+                  </div>
+
+                  {/* AI Pre-Visit Clinical Brief Generator */}
+                  <div className="rounded-2xl border border-indigo-200/80 dark:border-indigo-900/60 bg-gradient-to-br from-indigo-50/70 to-white dark:from-indigo-950/30 dark:to-[#0B1F33] p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        AI Pre-Visit Clinical Brief
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleGenerateBrief}
+                        disabled={aiBriefLoading}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer"
+                      >
+                        {aiBriefLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                        <span>{aiBriefLoading ? "Summarizing..." : aiBrief ? "Refresh Brief" : "Generate AI Brief"}</span>
+                      </button>
+                    </div>
+                    {aiBriefError && (
+                      <p className="text-[11px] text-rose-600 dark:text-rose-300">{aiBriefError}</p>
+                    )}
+                    {aiBrief ? (
+                      <div className="space-y-2 text-xs text-slate-700 dark:text-slate-300">
+                        <p className="leading-relaxed">{aiBrief.clinicalSummary}</p>
+                        {Array.isArray(aiBrief.riskDrivers) && aiBrief.riskDrivers.length > 0 && (
+                          <div className="space-y-1">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-amber-600">Risk Indicators</p>
+                            {aiBrief.riskDrivers.map((r: string, idx: number) => (
+                              <p key={idx} className="text-[11px] text-amber-800 dark:text-amber-300">• {r}</p>
+                            ))}
+                          </div>
+                        )}
+                        {Array.isArray(aiBrief.suggestedWorkup) && aiBrief.suggestedWorkup.length > 0 && (
+                          <div className="space-y-1">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Suggested Clinical Focus</p>
+                            {aiBrief.suggestedWorkup.map((w: string, idx: number) => (
+                              <p key={idx} className="text-[11px]">• {w}</p>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Synthesizes {patient?.name || "this patient"}&apos;s real PostgreSQL vitals, prescriptions, and past visits before you join the call.
+                      </p>
                     )}
                   </div>
 

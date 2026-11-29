@@ -68,16 +68,13 @@ export function AppointmentCard({
   showActions = true,
 }: AppointmentCardProps) {
   const doc = appointment.doctor || doctorFallback;
-  const rawName = doc?.name || "Dr. Priya Sharma";
-  const isFictional = rawName.toLowerCase().includes("gregory house");
-  const doctorName = isFictional ? "Dr. Priya Sharma" : formatDoctorName(rawName);
-  const doctorSpecialty = isFictional
-    ? "Consultant Diabetologist & Internal Medicine"
-    : doc?.specialty || (doc as any)?.specialization || "Internal Medicine";
+  const doctorName = formatDoctorName(doc?.name || "Attending Specialist");
+  const doctorSpecialty =
+    doc?.specialty || (doc as any)?.specialization || "Specialist Consultation";
   const avatarUrl = getDoctorAvatar(doctorName, (doc as any)?.photoUrl);
   const qualification = getDoctorQualification(doctorName, doctorSpecialty);
-  const licenseNumber = appointment.doctor?.medicalLicenseNumber || "NMC-2019-33814";
-  const fee = appointment.doctor?.consultationFee || doctorFallback?.consultationFee || 650;
+  const licenseNumber = appointment.doctor?.medicalLicenseNumber || "Verified Clinician";
+  const fee = appointment.doctor?.consultationFee ?? doctorFallback?.consultationFee ?? 0;
 
   const normalizedStatus = (appointment.status || "PENDING").toUpperCase();
   const isConfirmed = normalizedStatus === "CONFIRMED";

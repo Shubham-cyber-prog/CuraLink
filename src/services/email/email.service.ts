@@ -509,16 +509,28 @@ export class EmailService {
   }
 
   /**
-   * Send Appointment Reminder (e.g. 24 hours or 1 hour prior)
+   * Send Appointment Reminder (e.g. 24H, 2H, 1H, 30M, 15M, or 5M prior)
    */
-  async sendAppointmentReminderEmail(appointmentId: string, reminderType: '24H' | '1H') {
+  async sendAppointmentReminderEmail(
+    appointmentId: string,
+    reminderType: '24H' | '2H' | '1H' | '30M' | '15M' | '5M'
+  ) {
     const apt = await this.loadAppointment(appointmentId);
     if (!apt || !apt.user || !apt.doctor?.user || apt.status !== 'CONFIRMED') return;
 
     const frontendUrl = this.getFrontendUrl();
     const doctorName = apt.doctor.user.name;
     const patientName = apt.user.name;
-    const hours = reminderType === '24H' ? 24 : 1;
+    const leadMap: Record<string, { hours: number; label: string }> = {
+      '24H': { hours: 24, label: '24 hours' },
+      '2H': { hours: 2, label: '2 hours' },
+      '1H': { hours: 1, label: '1 hour' },
+      '30M': { hours: 0.5, label: '30 minutes' },
+      '15M': { hours: 0.25, label: '15 minutes' },
+      '5M': { hours: 0.08, label: '5 minutes' },
+    };
+    const leadInfo = leadMap[reminderType] || { hours: 1, label: '1 hour' };
+    const hours = leadInfo.hours;
     const mode = apt.doctor.consultationModes?.[0] || 'VIDEO';
 
     // 1. Patient Reminder
@@ -530,6 +542,7 @@ export class EmailService {
       time: apt.time,
       mode,
       hoursUntil: hours,
+      leadTimeLabel: leadInfo.label,
       detailsUrl: `${frontendUrl}/consultation/${apt.id}`,
       videoInstructions: mode === 'VIDEO',
     });
@@ -553,6 +566,7 @@ export class EmailService {
       time: apt.time,
       mode,
       hoursUntil: hours,
+      leadTimeLabel: leadInfo.label,
       detailsUrl: `${frontendUrl}/consultation/${apt.id}`,
       videoInstructions: mode === 'VIDEO',
     });

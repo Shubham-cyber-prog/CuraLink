@@ -262,4 +262,54 @@ describe('Appointment Interval Collision & Concurrency Tests', () => {
     expect(result.date).toBeDefined();
     expect(result.time).toBeDefined();
   });
+
+  it('should return existing pending appointment when same patient retries booking or initiates payment', async () => {
+    const futureDate = new Date(Date.now() + 4 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .split('T')[0];
+
+    // First attempt creates pending appointment
+    const firstAttempt = await appointmentService.bookAppointment(patientId, {
+      doctorId,
+      date: futureDate,
+      time: '11:30 AM',
+    });
+    expect(firstAttempt.id).toBeDefined();
+
+    // Second attempt by the same patient for the same slot returns the existing pending appointment without throwing duplicate error
+    const secondAttempt = await appointmentService.bookAppointment(patientId, {
+      doctorId,
+      date: futureDate,
+      time: '11:30 AM',
+    });
+    expect(secondAttempt.id).toBe(firstAttempt.id);
+  });
+
+  it('should not block booking if an appointment on that slot is already COMPLETED', async () => {
+    const futureDate = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .split('T')[0];
+
+    // Completed appointment exists in store
+    inMemoryAppointments.push({
+      id: 'completed-apt',
+      userId: patientId,
+      doctorId,
+      date: futureDate,
+      time: '02:00 PM',
+      scheduledAt: new Date(`${futureDate}T08:30:00.000Z`),
+      endTime: new Date(`${futureDate}T09:00:00.000Z`),
+      status: 'COMPLETED',
+    });
+
+    // Booking the slot succeeds without collision
+    const result = await appointmentService.bookAppointment(patientId, {
+      doctorId: 'doc-user-2',
+      date: futureDate,
+      time: '02:00 PM',
+    });
+
+    expect(result).toBeDefined();
+    expect(result.status).toBe('PENDING');
+  });
 });

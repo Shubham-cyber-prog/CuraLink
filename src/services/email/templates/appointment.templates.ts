@@ -372,7 +372,7 @@ export function appointmentReminderTemplate(params: {
   const safeDate = escapeHtml(params.date);
   const safeTime = escapeHtml(params.time);
   const hours = params.hoursUntil || 1;
-  const leadLabel = params.leadTimeLabel || `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+  const leadLabel = params.leadTimeLabel || `${hours} ${hours === 1 ? 'Hour' : 'Hours'}`;
   const isVideo = params.mode?.toUpperCase() === 'VIDEO' || params.videoInstructions;
   const subject = `Reminder: Consultation with ${params.isDoctor ? '' : 'Dr. '}${safeOther} in ${leadLabel}`;
 
@@ -415,7 +415,7 @@ export function appointmentReminderTemplate(params: {
     contentHtml,
   });
 
-  const text = `Hello ${params.recipientName},\n\nReminder: Your appointment with ${params.otherPartyName} is in ${leadLabel}.\n\nDate: ${params.date}\nTime: ${params.time}\nMode: ${params.mode}\n\nJoin room:\n${params.detailsUrl}`;
+  const text = `Hello ${params.recipientName},\n\nReminder: Your appointment with ${params.otherPartyName} is in ${leadLabel.toLowerCase()}.\n\nDate: ${params.date}\nTime: ${params.time}\nMode: ${params.mode}\n\nJoin room:\n${params.detailsUrl}`;
 
   return { subject, html, text };
 }

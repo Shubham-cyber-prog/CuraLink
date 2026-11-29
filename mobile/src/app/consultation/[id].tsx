@@ -661,7 +661,15 @@ export default function MobileConsultationScreen() {
         <View className="flex-1 bg-black">
           <WebView
             ref={webViewRef}
-            source={{ html: meetingHtml, baseUrl: 'https://meet.jit.si' }}
+            source={
+              callData?.roomUrl
+                ? {
+                    uri: callData.roomUrl.includes('?')
+                      ? `${callData.roomUrl}&live=1`
+                      : `${callData.roomUrl}?live=1`,
+                  }
+                : { html: meetingHtml, baseUrl: 'https://meet.jit.si' }
+            }
             style={styles.webview}
             allowsInlineMediaPlayback={true}
             mediaPlaybackRequiresUserAction={false}

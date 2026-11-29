@@ -106,7 +106,7 @@ export class AppointmentService {
         where: {
           userId,
           date: legacyDate,
-          status: { not: 'CANCELLED' },
+          status: { in: ['PENDING', 'CONFIRMED'] },
         },
       });
 
@@ -132,8 +132,31 @@ export class AppointmentService {
         },
       });
 
-      if (doctorConflict) {
-        throw new BadRequestError('This time slot is already booked with this doctor. Please select another slot.');
+      if (doctorConflict && doctorConflict.status !== 'COMPLETED') {
+        // If the conflict is the SAME patient's own in-progress PENDING booking for this doctor & slot, reuse it
+        if (doctorConflict.userId === userId && doctorConflict.status === 'PENDING') {
+          return doctorConflict;
+        }
+
+        // If it's a stale abandoned PENDING booking by someone else (> 15 mins), auto-cancel it
+        const PENDING_TIMEOUT_MS = 15 * 60 * 1000;
+        const isStalePending =
+          doctorConflict.status === 'PENDING' &&
+          doctorConflict.createdAt &&
+          Date.now() - new Date(doctorConflict.createdAt).getTime() > PENDING_TIMEOUT_MS;
+
+        if (isStalePending) {
+          try {
+            await tx.appointment.update({
+              where: { id: doctorConflict.id },
+              data: { status: 'CANCELLED' },
+            });
+          } catch {
+            // Safe fallback
+          }
+        } else {
+          throw new BadRequestError('This time slot is already booked with this doctor. Please select another slot.');
+        }
       }
 
       // 4. Check if the user already has an overlapping appointment at this time
@@ -152,10 +175,41 @@ export class AppointmentService {
             },
           ],
         },
+        include: {
+          doctor: {
+            include: {
+              user: { select: { name: true } },
+            },
+          },
+        },
       });
 
-      if (userConflict) {
-        throw new BadRequestError('You already have an appointment scheduled at this time.');
+      if (userConflict && userConflict.status !== 'COMPLETED') {
+        // If it's the patient's own PENDING booking with this doctor for this slot, return it seamlessly
+        if (userConflict.doctorId === resolvedDoctorId && userConflict.status === 'PENDING') {
+          return userConflict;
+        }
+
+        // If it's a stale abandoned PENDING booking (> 15 mins), auto-cancel it
+        const PENDING_TIMEOUT_MS = 15 * 60 * 1000;
+        const isStalePending =
+          userConflict.status === 'PENDING' &&
+          userConflict.createdAt &&
+          Date.now() - new Date(userConflict.createdAt).getTime() > PENDING_TIMEOUT_MS;
+
+        if (isStalePending) {
+          try {
+            await tx.appointment.update({
+              where: { id: userConflict.id },
+              data: { status: 'CANCELLED' },
+            });
+          } catch {
+            // Safe fallback
+          }
+        } else {
+          const docName = userConflict.doctor?.user?.name ? ` with Dr. ${userConflict.doctor.user.name}` : '';
+          throw new BadRequestError(`You already have an appointment scheduled at this time${docName}. Please select another slot.`);
+        }
       }
 
       // 5. Create appointment with UTC source of truth + backward-compatible string fields

@@ -138,7 +138,7 @@ export class ConsultationService {
       throw new BadRequestError(windowCheck.reason || 'Consultation room is not available at this time.');
     }
 
-    // Generate and persist unique Jitsi room via videoService
+    // Generate and persist unique CuraLink Native WebRTC room via videoService
     const videoResult = await videoService.generateRoomName(appointmentId);
     const roomName = videoResult.roomName;
     const roomUrl = videoResult.roomUrl;

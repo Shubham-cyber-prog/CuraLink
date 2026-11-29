@@ -24,6 +24,7 @@ interface UPIPayCheckoutProps {
   doctorName: string;
   onPaymentSuccess: (receipt: PaymentReceipt) => void;
   onEnsureAppointment?: () => Promise<string>;
+  onAdjustSlot?: () => void;
   defaultUpiId?: string;
   onUpiIdChange?: (id: string) => void;
 }
@@ -65,6 +66,7 @@ export function UPIPayCheckout({
   doctorName,
   onPaymentSuccess,
   onEnsureAppointment,
+  onAdjustSlot,
   defaultUpiId = "",
   onUpiIdChange,
 }: UPIPayCheckoutProps) {
@@ -80,8 +82,10 @@ export function UPIPayCheckout({
 
   // Sync prop changes
   useEffect(() => {
-    if (appointmentId) {
-      setCurrentApptId(appointmentId);
+    setCurrentApptId(appointmentId);
+    if (!appointmentId) {
+      setQrData(null);
+      setError(null);
     }
   }, [appointmentId]);
 
@@ -440,9 +444,22 @@ export function UPIPayCheckout({
 
       {/* Error notification if any */}
       {error && (
-        <div className="flex items-start gap-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 p-3 text-xs text-rose-700 dark:text-rose-300">
-          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-          <span>{error}</span>
+        <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 p-3 text-xs text-rose-700 dark:text-rose-300 space-y-2">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span className="leading-relaxed">{error}</span>
+          </div>
+          {onAdjustSlot && (
+            <div className="pt-0.5">
+              <button
+                type="button"
+                onClick={onAdjustSlot}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-medium text-xs cursor-pointer transition-colors shadow-xs"
+              >
+                <span>Select a Different Time Slot</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 

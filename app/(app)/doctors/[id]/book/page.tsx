@@ -176,6 +176,11 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
     };
   }, [id, selectedDate, queryDate, queryTime]);
 
+  // Reset session-created appointment ID when date, time, or mode changes
+  useEffect(() => {
+    setCreatedAppointmentId(null);
+  }, [selectedDate, selectedTime, consultationMode]);
+
   const formatCardNumber = (val: string) => {
     const digits = val.replace(/\D/g, "").slice(0, 16);
     return digits.replace(/(\d{4})(?=\d)/g, "$1 ");
@@ -192,20 +197,26 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
     if (!doctor || !selectedDate || !selectedTime) {
       throw new Error("Please select both a date and time slot first.");
     }
-    const bookRes = await api.post("/appointments/book", {
-      doctorId: doctor.id,
-      date: selectedDate,
-      time: selectedTime,
-      note: patientNote.trim() || undefined,
-      type: consultationMode === "video" ? "VIDEO" : "IN_PERSON",
-    });
+    try {
+      const bookRes = await api.post("/appointments/book", {
+        doctorId: doctor.id,
+        date: selectedDate,
+        time: selectedTime,
+        note: patientNote.trim() || undefined,
+        type: consultationMode === "video" ? "VIDEO" : "IN_PERSON",
+      });
 
-    if (!bookRes?.success || !bookRes.data?.id) {
-      throw new Error(bookRes?.message || "Failed to book appointment slot.");
+      if (!bookRes?.success || !bookRes.data?.id) {
+        throw new Error(bookRes?.message || "Failed to book appointment slot.");
+      }
+      const apptId = bookRes.data.id;
+      setCreatedAppointmentId(apptId);
+      return apptId;
+    } catch (err: any) {
+      const msg = err?.data?.message || err?.message || "Unable to reserve this appointment slot.";
+      setError(msg);
+      throw new Error(msg);
     }
-    const apptId = bookRes.data.id;
-    setCreatedAppointmentId(apptId);
-    return apptId;
   };
 
   const handleBookAndPay = async (payNow: boolean) => {
@@ -243,23 +254,8 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
 
     setIsSubmitting(true);
     try {
-      // 1. Create appointment if not already booked in this session
-      let apptId = createdAppointmentId;
-      if (!apptId) {
-        const bookRes = await api.post("/appointments/book", {
-          doctorId: doctor.id,
-          date: selectedDate,
-          time: selectedTime,
-          note: patientNote.trim() || undefined,
-          type: consultationMode === "video" ? "VIDEO" : "IN_PERSON",
-        });
-
-        if (!bookRes?.success || !bookRes.data?.id) {
-          throw new Error(bookRes?.message || "Failed to book appointment.");
-        }
-        apptId = bookRes.data.id;
-        setCreatedAppointmentId(apptId);
-      }
+      // 1. Create or reuse appointment slot for this session
+      const apptId = await ensureAppointmentCreated();
 
       // 2. Process real payment checkout if user chose Pay Now
       if (payNow && apptId) {
@@ -807,6 +803,7 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                     defaultUpiId={upiId}
                     onUpiIdChange={(id) => setUpiId(id)}
                     onEnsureAppointment={ensureAppointmentCreated}
+                    onAdjustSlot={() => setStep(2)}
                     onPaymentSuccess={(receipt) => {
                       setPaymentReceipt(receipt);
                       setIsSuccess(true);

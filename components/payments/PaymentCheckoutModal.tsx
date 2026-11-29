@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { formatDateIST } from "@/lib/clinical-formatters";
+import { UPIPayCheckout } from "./UPIPayCheckout";
 
 export interface PaymentReceipt {
   transactionId: string;
@@ -297,35 +298,18 @@ export function PaymentCheckoutModal({
 
             {/* Method-specific Fields */}
             {method === "UPI" && (
-              <div className="space-y-3">
-                <div className="flex flex-wrap gap-1.5">
-                  {UPI_APPS.map((app) => (
-                    <button
-                      key={app.label}
-                      type="button"
-                      onClick={() => {
-                        const base = upiId.split("@")[0] || "patient";
-                        setUpiId(`${base}${app.suffix}`);
-                      }}
-                      className="rounded-full border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] px-3 py-1 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-[#006D77] hover:text-[#006D77] cursor-pointer"
-                    >
-                      {app.label}
-                    </button>
-                  ))}
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    UPI ID / VPA
-                  </label>
-                  <input
-                    type="text"
-                    value={upiId}
-                    onChange={(e) => setUpiId(e.target.value)}
-                    placeholder="yourname@okaxis"
-                    className="w-full h-10 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-[#F4F7F8] dark:bg-[#071320] px-3.5 text-sm text-slate-900 dark:text-white focus:border-[#006D77] focus:bg-white dark:focus:bg-[#0B1F33] focus:outline-none"
-                    required
-                  />
-                </div>
+              <div className="pt-1">
+                <UPIPayCheckout
+                  appointmentId={appointmentId}
+                  amount={amount}
+                  doctorName={doctorName}
+                  defaultUpiId={upiId}
+                  onUpiIdChange={(id) => setUpiId(id)}
+                  onPaymentSuccess={(confirmedReceipt) => {
+                    setReceipt(confirmedReceipt);
+                    onSuccess?.(confirmedReceipt);
+                  }}
+                />
               </div>
             )}
 
@@ -423,23 +407,25 @@ export function PaymentCheckoutModal({
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={isProcessing}
-              className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-[#006D77] hover:bg-[#005860] text-sm font-semibold text-white shadow-[0_6px_18px_-4px_rgba(0,109,119,0.45)] transition-all cursor-pointer disabled:opacity-60"
-            >
-              {isProcessing ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Processing Payment...</span>
-                </>
-              ) : (
-                <>
-                  <ShieldCheck className="h-4 w-4" />
-                  <span>Pay ₹{amount} &amp; Confirm Visit</span>
-                </>
-              )}
-            </button>
+            {method !== "UPI" && (
+              <button
+                type="submit"
+                disabled={isProcessing}
+                className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-[#006D77] hover:bg-[#005860] text-sm font-semibold text-white shadow-[0_6px_18px_-4px_rgba(0,109,119,0.45)] transition-all cursor-pointer disabled:opacity-60"
+              >
+                {isProcessing ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Processing Payment...</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="h-4 w-4" />
+                    <span>Pay ₹{amount} &amp; Confirm Visit</span>
+                  </>
+                )}
+              </button>
+            )}
 
             <p className="text-center text-[11px] text-slate-400">
               Instant confirmation • 100% refund on cancellation before consultation

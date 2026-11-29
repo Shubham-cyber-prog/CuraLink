@@ -34,6 +34,7 @@ import {
   getTomorrowIST,
 } from "@/lib/clinical-formatters";
 import { PaymentReceipt } from "@/components/payments/PaymentCheckoutModal";
+import { UPIPayCheckout } from "@/components/payments/UPIPayCheckout";
 
 const UPI_APPS = [
   { label: "Google Pay", suffix: "@okaxis" },
@@ -137,6 +138,27 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
     const digits = val.replace(/\D/g, "").slice(0, 4);
     if (digits.length >= 3) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
     return digits;
+  };
+
+  const ensureAppointmentCreated = async (): Promise<string> => {
+    if (createdAppointmentId) return createdAppointmentId;
+    if (!doctor || !selectedDate || !selectedTime) {
+      throw new Error("Please select both a date and time slot first.");
+    }
+    const bookRes = await api.post("/appointments/book", {
+      doctorId: doctor.id,
+      date: selectedDate,
+      time: selectedTime,
+      note: patientNote.trim() || undefined,
+      type: consultationMode === "video" ? "VIDEO" : "IN_PERSON",
+    });
+
+    if (!bookRes?.success || !bookRes.data?.id) {
+      throw new Error(bookRes?.message || "Failed to book appointment slot.");
+    }
+    const apptId = bookRes.data.id;
+    setCreatedAppointmentId(apptId);
+    return apptId;
   };
 
   const handleBookAndPay = async (payNow: boolean) => {
@@ -731,28 +753,18 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
               </div>
 
               {paymentMethod === "UPI" && (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap gap-1.5">
-                    {UPI_APPS.map((app) => (
-                      <button
-                        key={app.label}
-                        type="button"
-                        onClick={() => {
-                          const base = upiId.split("@")[0] || "subham";
-                          setUpiId(`${base}${app.suffix}`);
-                        }}
-                        className="rounded-full border border-slate-200 dark:border-white/[0.1] bg-[#F4F7F8] dark:bg-white/[0.04] px-3 py-1 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-[#006D77] hover:text-[#006D77] cursor-pointer"
-                      >
-                        {app.label}
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    type="text"
-                    value={upiId}
-                    onChange={(e) => setUpiId(e.target.value)}
-                    placeholder="Enter UPI ID (e.g. subham@okaxis)"
-                    className="w-full h-10 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-[#F4F7F8] dark:bg-[#071320] px-4 text-sm text-slate-900 dark:text-white focus:border-[#006D77] focus:bg-white focus:outline-none"
+                <div className="pt-2">
+                  <UPIPayCheckout
+                    appointmentId={createdAppointmentId}
+                    amount={fee}
+                    doctorName={docName}
+                    defaultUpiId={upiId}
+                    onUpiIdChange={(id) => setUpiId(id)}
+                    onEnsureAppointment={ensureAppointmentCreated}
+                    onPaymentSuccess={(receipt) => {
+                      setPaymentReceipt(receipt);
+                      setIsSuccess(true);
+                    }}
                   />
                 </div>
               )}

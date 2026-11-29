@@ -186,8 +186,11 @@ export class PaymentService {
     }
 
     const amount = appointment.doctor?.consultationFee ?? 500;
-    const razorpayOrderId = `order_${crypto.randomBytes(8).toString('hex')}`;
-    const methodTag = input.method.toLowerCase();
+    const isUPI = input.method === 'UPI';
+    const razorpayOrderId = isUPI
+      ? `clupi_${crypto.randomBytes(6).toString('hex')}`
+      : `order_${crypto.randomBytes(8).toString('hex')}`;
+    const methodTag = isUPI ? 'upipay' : input.method.toLowerCase();
     const razorpayPaymentId = `pay_${methodTag}_${crypto.randomBytes(6).toString('hex')}`;
     const razorpaySignature = crypto
       .createHmac('sha256', env.RAZORPAY_KEY_SECRET)
@@ -248,7 +251,7 @@ export class PaymentService {
         method: input.method,
         methodDetail:
           input.method === 'UPI'
-            ? input.upiId || 'UPI Instant Pay'
+            ? `${input.upiId || 'UPI'} (Zero-Commission UPIPay)`
             : input.method === 'CARD'
             ? `Card ending •••• ${input.cardLast4 || '4242'}`
             : input.bankName || 'Net Banking',

@@ -1341,7 +1341,7 @@ router.post('/patients/:id/ai-brief', async (req: Request, res: Response, next: 
     if (geminiKey) {
       try {
         const genAI = new GoogleGenerativeAI(geminiKey);
-        const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
+        const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
         const model = genAI.getGenerativeModel({
           model: modelName,
           generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },

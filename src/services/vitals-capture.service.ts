@@ -24,8 +24,19 @@ export interface VitalsExtractionResult {
 }
 
 const VALID_GLUCOSE_TYPES = new Set<GlucoseType>(['FASTING', 'POST_PRANDIAL', 'RANDOM']);
-const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
-const MAX_IMAGE_BYTES = 4.5 * 1024 * 1024;
+const ALLOWED_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+const ALLOWED_AUDIO_MIME_TYPES = new Set([
+  'audio/webm',
+  'audio/mp4',
+  'audio/m4a',
+  'audio/x-m4a',
+  'audio/aac',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/ogg',
+]);
+const MAX_MEDIA_BYTES = 4.5 * 1024 * 1024;
 
 function getGeminiClient(): GoogleGenerativeAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -33,11 +44,29 @@ function getGeminiClient(): GoogleGenerativeAI | null {
   return new GoogleGenerativeAI(apiKey);
 }
 
-function getModelCandidates(): string[] {
+/**
+ * Honor configured GEMINI_MODEL first (e.g. gemini-3.5-flash-lite), then fall back to verified active aliases.
+ */
+export function getModelCandidates(): string[] {
   const configured = process.env.GEMINI_MODEL?.trim();
   return Array.from(
-    new Set([configured || 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'])
+    new Set([
+      configured || 'gemini-3.5-flash-lite',
+      'gemini-flash-lite-latest',
+      'gemini-3.5-flash-lite',
+      'gemini-3.5-flash',
+      'gemini-3.8-flash',
+    ])
   );
+}
+
+async function generateWithTimeout<T>(promise: Promise<T>, timeoutMs = 15000): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) =>
+      setTimeout(() => reject(new Error(`Gemini request timed out after ${timeoutMs}ms`)), timeoutMs)
+    ),
+  ]);
 }
 
 function toFiniteNumber(val: unknown): number | undefined {
@@ -329,7 +358,7 @@ Return ONLY JSON matching this schema (omit or null any metric NOT explicitly me
           temperature: 0.1,
         },
       });
-      const result = await model.generateContent(prompt);
+      const result = await generateWithTimeout(model.generateContent(prompt));
       const parsed = parseJsonResponse(result.response.text());
       const warnings: string[] = [];
       const vitals = sanitizeExtractedVitals(parsed, warnings);
@@ -354,42 +383,172 @@ Return ONLY JSON matching this schema (omit or null any metric NOT explicitly me
 }
 
 /**
- * Parse and validate incoming base64 or data-URI image payload.
+ * Shared validator for incoming base64 or data-URI media payloads (handles codecs like audio/webm;codecs=opus).
  */
-export function parseImagePayload(
-  imageBase64: string,
+function parseMediaPayload(
+  rawPayload: string,
+  allowedMimes: Set<string>,
+  kindLabel: 'image' | 'audio',
   mimeTypeHint?: string
 ): { data: string; mimeType: string } | { error: string } {
-  const trimmed = (imageBase64 || '').trim();
+  const trimmed = (rawPayload || '').trim();
   if (!trimmed) {
-    return { error: 'Image payload is required.' };
+    return { error: `${kindLabel === 'image' ? 'Image' : 'Audio'} payload is required.` };
   }
 
-  let mimeType = (mimeTypeHint || 'image/jpeg').toLowerCase().trim();
+  let mimeType = (mimeTypeHint || (kindLabel === 'image' ? 'image/jpeg' : 'audio/webm'))
+    .toLowerCase()
+    .split(';')[0]
+    .trim();
   let base64Data = trimmed;
 
-  const dataUriMatch = trimmed.match(/^data:([^;]+);base64,(.+)$/i);
+  const dataUriMatch = trimmed.match(/^data:([^;]+)(?:;[^,]+)*;base64,(.+)$/i);
   if (dataUriMatch) {
     mimeType = dataUriMatch[1].toLowerCase().trim();
     base64Data = dataUriMatch[2].trim();
   }
 
   if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
+  if (mimeType === 'audio/m4a' || mimeType === 'audio/x-m4a') mimeType = 'audio/mp4';
+  if (mimeType === 'audio/mp3') mimeType = 'audio/mpeg';
 
-  if (!ALLOWED_MIME_TYPES.has(mimeType)) {
-    return { error: 'Unsupported image format. Please upload a JPEG, PNG, or WebP photo.' };
+  if (!allowedMimes.has(mimeType)) {
+    return {
+      error:
+        kindLabel === 'image'
+          ? 'Unsupported image format. Please upload a JPEG, PNG, or WebP photo.'
+          : 'Unsupported audio format. Please record WebM, MP4/M4A, WAV, OGG, or MP3 audio.',
+    };
   }
 
   const approxBytes = Math.ceil((base64Data.length * 3) / 4);
-  if (approxBytes > MAX_IMAGE_BYTES) {
-    return { error: 'Image is too large (max 4.5 MB). Please capture or upload a smaller photo.' };
+  if (approxBytes > MAX_MEDIA_BYTES) {
+    return {
+      error: `${kindLabel === 'image' ? 'Image' : 'Audio clip'} is too large (max 4.5 MB).`,
+    };
   }
 
   if (!/^[A-Za-z0-9+/=\s]+$/.test(base64Data)) {
-    return { error: 'Invalid base64 image data.' };
+    return { error: `Invalid base64 ${kindLabel} data.` };
   }
 
   return { data: base64Data.replace(/\s+/g, ''), mimeType };
+}
+
+/**
+ * Parse and validate incoming base64 or data-URI image payload.
+ */
+export function parseImagePayload(
+  imageBase64: string,
+  mimeTypeHint?: string
+): { data: string; mimeType: string } | { error: string } {
+  return parseMediaPayload(imageBase64, ALLOWED_IMAGE_MIME_TYPES, 'image', mimeTypeHint);
+}
+
+/**
+ * Parse and validate incoming base64 or data-URI audio clip payload.
+ */
+export function parseAudioPayload(
+  audioBase64: string,
+  mimeTypeHint?: string
+): { data: string; mimeType: string } | { error: string } {
+  return parseMediaPayload(audioBase64, ALLOWED_AUDIO_MIME_TYPES, 'audio', mimeTypeHint);
+}
+
+/**
+ * Use Gemini Multimodal Audio to listen to spoken Hindi/Hinglish/English recordings
+ * and extract structured vitals (works in browsers/apps without Web Speech API).
+ */
+export async function extractVitalsFromAudio(
+  audioBase64: string,
+  mimeTypeHint?: string
+): Promise<VitalsExtractionResult | { error: string; status: number }> {
+  const parsedAudio = parseAudioPayload(audioBase64, mimeTypeHint);
+  if ('error' in parsedAudio) {
+    return { error: parsedAudio.error, status: 400 };
+  }
+
+  const client = getGeminiClient();
+  if (!client) {
+    return {
+      error: 'AI Voice extractor is not configured on the server (missing GEMINI_API_KEY).',
+      status: 503,
+    };
+  }
+
+  const prompt = `Listen carefully to this patient speaking their home health vitals in English, Hindi, or Hinglish.
+Convert spoken numbers (e.g., "ek sau tees by assi", "khali pet sugar ek sau barah", "bukhar ek sau ek point do") accurately into JSON.
+NEVER invent numbers that were not spoken.
+
+Return ONLY valid JSON:
+{
+  "transcript": string | null,
+  "systolicBp": number | null,
+  "diastolicBp": number | null,
+  "bloodGlucose": number | null,
+  "glucoseType": "FASTING" | "POST_PRANDIAL" | "RANDOM" | null,
+  "weight": number | null,
+  "weightUnit": "kg" | "lbs" | null,
+  "heartRate": number | null,
+  "spO2": number | null,
+  "temperature": number | null,
+  "temperatureUnit": "F" | "C" | null,
+  "warning": string | null
+}`;
+
+  let lastError: string | null = null;
+  for (const modelName of getModelCandidates()) {
+    try {
+      const model = client.getGenerativeModel({
+        model: modelName,
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.1,
+        },
+      });
+      const result = await generateWithTimeout(
+        model.generateContent([
+          prompt,
+          {
+            inlineData: {
+              mimeType: parsedAudio.mimeType,
+              data: parsedAudio.data,
+            },
+          },
+        ])
+      );
+
+      const parsed = parseJsonResponse(result.response.text());
+      const warnings: string[] = [];
+      if (typeof parsed.warning === 'string' && parsed.warning.trim()) {
+        warnings.push(parsed.warning.trim());
+      }
+      const vitals = sanitizeExtractedVitals(parsed, warnings);
+      const count = Object.keys(vitals).filter((k) => k !== 'glucoseType' && k !== 'notes').length;
+
+      return {
+        vitals,
+        confidence: count >= 2 ? 'high' : count === 1 ? 'medium' : 'low',
+        source: 'gemini_voice',
+        warnings:
+          count === 0 && warnings.length === 0
+            ? ['Could not hear any numeric vital readings clearly. Speak clearly and try again.']
+            : warnings,
+        rawSummary:
+          typeof parsed.transcript === 'string' && parsed.transcript.trim()
+            ? parsed.transcript.trim()
+            : undefined,
+      };
+    } catch (err: any) {
+      lastError = err?.message || 'Audio extraction failed';
+      continue;
+    }
+  }
+
+  return {
+    error: lastError || 'AI Audio extraction temporarily unavailable.',
+    status: 502,
+  };
 }
 
 /**
@@ -455,15 +614,17 @@ Return ONLY valid JSON:
         },
       });
 
-      const result = await model.generateContent([
-        prompt,
-        {
-          inlineData: {
-            mimeType: parsedImg.mimeType,
-            data: parsedImg.data,
+      const result = await generateWithTimeout(
+        model.generateContent([
+          prompt,
+          {
+            inlineData: {
+              mimeType: parsedImg.mimeType,
+              data: parsedImg.data,
+            },
           },
-        },
-      ]);
+        ])
+      );
 
       const parsed = parseJsonResponse(result.response.text());
       const warnings: string[] = [];

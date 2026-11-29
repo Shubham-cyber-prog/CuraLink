@@ -66,8 +66,8 @@ export default function DoctorDashboardScreen() {
     pendingRequests: 0,
     totalPatients: 0,
     completedConsultations: 0,
-    consultationFee: 500,
-    averageRating: 4.9,
+    consultationFee: 0,
+    averageRating: 0,
   });
   const [activeSession, setActiveSession] = useState<ActiveAppointmentItem | null>(null);
 

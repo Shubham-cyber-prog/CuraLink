@@ -44,16 +44,22 @@ export interface PickResult {
   isUnsupportedInExpoGo?: boolean;
 }
 
+export interface PickerOptions {
+  allowsEditing?: boolean;
+  aspect?: [number, number];
+  quality?: number;
+}
+
 /**
  * Opens device image library if supported by native binary.
  */
-export async function pickFromGallery(): Promise<PickResult> {
+export async function pickFromGallery(options?: PickerOptions): Promise<PickResult> {
   const picker = getSafePicker();
   if (!picker) {
     return {
       success: false,
       isUnsupportedInExpoGo: true,
-      error: 'Device gallery access is not compiled into Expo Go. Use our curated clinical avatars or a development build.',
+      error: 'Device gallery access is not compiled into Expo Go. Use a development build.',
     };
   }
 
@@ -63,11 +69,12 @@ export async function pickFromGallery(): Promise<PickResult> {
       return { success: false, error: 'Photo library permission was denied.' };
     }
 
+    const allowsEditing = options?.allowsEditing ?? true;
     const result = await picker.launchImageLibraryAsync({
       mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.75,
+      allowsEditing,
+      ...(allowsEditing && (options?.aspect ?? [1, 1]) ? { aspect: options?.aspect ?? [1, 1] } : {}),
+      quality: options?.quality ?? 0.75,
       base64: true,
     });
 
@@ -91,13 +98,13 @@ export async function pickFromGallery(): Promise<PickResult> {
 /**
  * Takes a photo with device camera if supported by native binary.
  */
-export async function takePhotoWithCamera(): Promise<PickResult> {
+export async function takePhotoWithCamera(options?: PickerOptions): Promise<PickResult> {
   const picker = getSafePicker();
   if (!picker) {
     return {
       success: false,
       isUnsupportedInExpoGo: true,
-      error: 'Camera access is not compiled into Expo Go. Use our curated clinical avatars or a development build.',
+      error: 'Camera access is not compiled into Expo Go. Use a development build.',
     };
   }
 
@@ -107,10 +114,11 @@ export async function takePhotoWithCamera(): Promise<PickResult> {
       return { success: false, error: 'Camera permission was denied.' };
     }
 
+    const allowsEditing = options?.allowsEditing ?? true;
     const result = await picker.launchCameraAsync({
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.75,
+      allowsEditing,
+      ...(allowsEditing && (options?.aspect ?? [1, 1]) ? { aspect: options?.aspect ?? [1, 1] } : {}),
+      quality: options?.quality ?? 0.75,
       base64: true,
     });
 

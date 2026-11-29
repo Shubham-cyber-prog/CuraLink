@@ -134,7 +134,7 @@ export default function HomeScreen() {
             id: d.id || d.userId,
             name: rawName.startsWith('Dr.') ? rawName : `Dr. ${rawName}`,
             specialty: d.specialization || d.specialty || 'General Practice',
-            rating: typeof d.rating === 'number' && d.rating > 0 ? d.rating : 4.9,
+            rating: typeof d.rating === 'number' && d.rating > 0 ? d.rating : 0,
             reviewCount: typeof d.reviewCount === 'number' ? d.reviewCount : 0,
             city: d.city || 'Online Video',
             fee: d.consultationFee || 500,
@@ -380,7 +380,35 @@ export default function HomeScreen() {
           </View>
         </MotionView>
 
-        {/* ── 3.5 LAB TESTS AT HOME PROMO STRIP ── */}
+        {/* ── 3.5 SMART HOME VITALS & LABS PROMO STRIPS ── */}
+        <MotionView delay={115} className="px-5 mb-2.5">
+          <MotionPressable
+            onPress={() => router.push('/vitals')}
+            className="rounded-2xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50/70 dark:bg-[#0D1A30] p-3 flex-row items-center justify-between"
+          >
+            <View className="flex-row items-center gap-2.5 flex-1 pr-2">
+              <View className="h-9 w-9 items-center justify-center rounded-xl bg-[#0B1F33]">
+                <Heart size={17} color="#83C5BE" />
+              </View>
+              <View className="flex-1">
+                <View className="flex-row items-center gap-1.5">
+                  <Text className="font-inter-bold text-xs text-[#0B1F33] dark:text-white">
+                    Health Vitals &amp; AI Monitor Scan
+                  </Text>
+                  <View className="rounded-full bg-[#006D77] px-1.5 py-0.2">
+                    <Text className="font-inter-bold text-[9px] text-white">SMART</Text>
+                  </View>
+                </View>
+                <Text className="font-inter text-[11px] text-slate-600 dark:text-slate-300">
+                  BP, Sugar &amp; SpO2 via AI Photo OCR or Hinglish Voice
+                </Text>
+              </View>
+            </View>
+            <ChevronRight size={16} color="#006D77" />
+          </MotionPressable>
+        </MotionView>
+
+        {/* ── 3.6 LAB TESTS AT HOME PROMO STRIP ── */}
         <MotionView delay={120} className="px-5 mb-5">
           <MotionPressable
             onPress={() => router.push('/lab-tests')}

@@ -34,7 +34,9 @@ import {
   Upload,
   AlertCircle,
   Download,
+  Activity,
 } from 'lucide-react-native';
+import { useRouter } from 'expo-router';
 import {
   isNativeImagePickerAvailable,
   pickFromGallery,
@@ -102,6 +104,7 @@ function SettingsItem({ icon, label, subtitle, onPress, danger }: SettingsItemPr
 
 export default function ProfileScreen() {
   const { user, logout, refreshUser, updateUser } = useAuth();
+  const router = useRouter();
   const { themeMode, setThemeMode, isDark, colors } = useTheme();
   const insets = useSafeAreaInsets();
 
@@ -589,6 +592,13 @@ export default function ProfileScreen() {
                   fetchRecords();
                   setShowRecordsModal(true);
                 }}
+              />
+              <View className="border-b border-[#EDF3F4] dark:border-[#1B3650] mx-2.5" />
+              <SettingsItem
+                icon={<Activity size={18} color={colors.teal} />}
+                label="Health Vitals & AI Smart Capture"
+                subtitle="Monitor BP, Glucose, SpO2 via photo scan or voice"
+                onPress={() => router.push('/vitals')}
               />
             </Card>
           </MotionView>

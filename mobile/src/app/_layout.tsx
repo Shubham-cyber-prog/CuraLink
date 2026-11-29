@@ -127,6 +127,14 @@ function MainLayoutContent({
               }}
             />
             <Stack.Screen
+              name="vitals"
+              options={{
+                gestureEnabled: true,
+                cardStyleInterpolator: CardStyleInterpolators.forHorizontalIOS,
+                gestureResponseDistance: 30,
+              }}
+            />
+            <Stack.Screen
               name="consultation/[id]"
               options={{
                 gestureEnabled: false,

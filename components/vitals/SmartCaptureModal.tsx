@@ -187,6 +187,11 @@ export default function SmartCaptureModal({
   const [voiceWarnings, setVoiceWarnings] = useState<string[]>([]);
   const [voiceDraft, setVoiceDraft] = useState<CapturedVitalsDraft>({});
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const lastOpticalChannelRef = useRef<'green' | 'red' | null>(null);
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
 
   // ---------------- Bluetooth BLE State ----------------
   const [bleSupported, setBleSupported] = useState(false);
@@ -231,7 +236,19 @@ export default function SmartCaptureModal({
       }
       recognitionRef.current = null;
     }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {
+        // Ignore stop error
+      }
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
     setIsListening(false);
+    setIsRecordingAudio(false);
   }, []);
 
   useEffect(() => {
@@ -381,21 +398,27 @@ export default function SmartCaptureModal({
             const avgG = sumG / totalPx;
             const avgB = sumB / totalPx;
 
-            // Real fingertip detection: bright warm red absorption dominance
-            const hasFinger =
-              avgR > 95 && avgR > avgG * 1.25 && avgR > avgB * 1.3 && avgR < 254;
+            // Real fingertip detection across BOTH mobile LED flash (saturated bright red) & indoor light
+            const redDominates = avgR >= 42 && avgR > avgG * 1.12 && avgR > avgB * 1.15;
+            const flashSaturated = avgR >= 242 && avgG < 235;
+            const hasFinger = redDominates || flashSaturated;
             setFingerDetected(hasFinger);
 
             if (hasFinger) {
-              if (!startTimeRef.current) {
-                startTimeRef.current = now;
-                fastEmaRef.current = avgR;
-                slowEmaRef.current = avgR;
+              // When flash saturates Red (245-255), hemoglobin absorption still modulates Green cleanly!
+              const activeChannel: 'green' | 'red' = flashSaturated ? 'green' : 'red';
+              const opticalVal = flashSaturated ? avgG : avgR - 0.35 * avgG;
+
+              if (!startTimeRef.current || lastOpticalChannelRef.current !== activeChannel) {
+                if (!startTimeRef.current) startTimeRef.current = now;
+                lastOpticalChannelRef.current = activeChannel;
+                fastEmaRef.current = opticalVal;
+                slowEmaRef.current = opticalVal;
               }
 
               // Band-pass approximation via dual EMA: fast removes camera noise, slow removes DC drift
-              fastEmaRef.current = fastEmaRef.current * 0.72 + avgR * 0.28;
-              slowEmaRef.current = slowEmaRef.current * 0.94 + avgR * 0.06;
+              fastEmaRef.current = fastEmaRef.current * 0.72 + opticalVal * 0.28;
+              slowEmaRef.current = slowEmaRef.current * 0.94 + opticalVal * 0.06;
               const acSignal = -(fastEmaRef.current - slowEmaRef.current); // inverted systolic blood absorption peak
 
               samplesRef.current.push({ t: now, val: acSignal });
@@ -428,9 +451,10 @@ export default function SmartCaptureModal({
                 setPpgHint('Hold fingertip steady & gently cover camera lens...');
               }
             } else {
+              lastOpticalChannelRef.current = null;
               setPpgHint(
-                avgR >= 254
-                  ? 'Too bright/overexposed — cover lens completely with fingertip.'
+                avgR >= 245 && avgG >= 235
+                  ? 'White glare detected — cover lens completely with fingertip.'
                   : 'Place fingertip gently over camera lens under light or flash.'
               );
             }
@@ -487,6 +511,87 @@ export default function SmartCaptureModal({
   };
 
   // ---------------- Voice Handlers ----------------
+  const startAudioRecording = async () => {
+    setVoiceError(null);
+    setVoiceWarnings([]);
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setVoiceError(
+        'Microphone recording is unavailable in this HTTP/browser context. Type your vitals below instead (supports English & Hinglish).'
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+      const recorder = new MediaRecorder(stream);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        setIsRecordingAudio(false);
+        stream.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+        if (audioChunksRef.current.length === 0) return;
+
+        const audioBlob = new Blob(audioChunksRef.current, {
+          type: recorder.mimeType || 'audio/webm',
+        });
+        setVoiceParsing(true);
+        try {
+          const base64Audio: string = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(String(reader.result));
+            reader.onerror = () => reject(new Error('Failed to encode audio clip.'));
+            reader.readAsDataURL(audioBlob);
+          });
+
+          const response = await api.post('/vitals/extract-from-audio', {
+            audioBase64: base64Audio,
+            mimeType: recorder.mimeType || 'audio/webm',
+          });
+          const data = response.data || response;
+          if (data.rawSummary) setTranscript(data.rawSummary);
+          setVoiceDraft(data.vitals || {});
+          setVoiceWarnings(Array.isArray(data.warnings) ? data.warnings : []);
+          if (!hasAnyVital(data.vitals || {})) {
+            setVoiceError(
+              data.warnings?.[0] ||
+                'Could not extract vital values from audio. Speak clearly or type below.'
+            );
+          }
+        } catch (err: any) {
+          setVoiceError(err?.message || 'Failed to analyze recorded audio.');
+        } finally {
+          setVoiceParsing(false);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecordingAudio(true);
+    } catch (err: any) {
+      setVoiceError(
+        err?.name === 'NotAllowedError'
+          ? 'Microphone permission blocked. Allow mic access or type below.'
+          : err?.message || 'Could not start audio recording.'
+      );
+      setIsRecordingAudio(false);
+    }
+  };
+
+  const stopAudioRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    setIsRecordingAudio(false);
+  };
+
   const startVoiceRecognition = () => {
     setVoiceError(null);
     const w = window as unknown as {
@@ -496,9 +601,8 @@ export default function SmartCaptureModal({
     const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
 
     if (!SpeechRec) {
-      setVoiceError(
-        'Live microphone dictation is not supported in this browser. Type your vitals below instead (supports English & Hinglish).'
-      );
+      // Automatically use MediaRecorder -> Gemini Multimodal Audio on Safari/Firefox/unsupported browsers
+      void startAudioRecording();
       return;
     }
 
@@ -518,11 +622,12 @@ export default function SmartCaptureModal({
       };
 
       recognition.onerror = (ev) => {
-        setVoiceError(
-          ev.error === 'not-allowed'
-            ? 'Microphone permission blocked. Allow mic access or type below.'
-            : `Voice recognition issue (${ev.error || 'unknown'}). You can still type below.`
-        );
+        if (ev.error === 'not-allowed') {
+          setVoiceError('Microphone permission blocked. Allow mic access or type below.');
+        } else {
+          // Seamless fallback to Gemini Audio Recorder if Web Speech service fails
+          void startAudioRecording();
+        }
         setIsListening(false);
       };
 
@@ -533,9 +638,8 @@ export default function SmartCaptureModal({
       recognitionRef.current = recognition;
       recognition.start();
       setIsListening(true);
-    } catch (err: any) {
-      setVoiceError(err?.message || 'Could not start speech recognition.');
-      setIsListening(false);
+    } catch {
+      void startAudioRecording();
     }
   };
 
@@ -1190,20 +1294,30 @@ export default function SmartCaptureModal({
                 <div className="flex sm:flex-col gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={isListening ? stopVoiceListening : startVoiceRecognition}
+                    onClick={
+                      isRecordingAudio
+                        ? stopAudioRecording
+                        : isListening
+                        ? stopVoiceListening
+                        : startVoiceRecognition
+                    }
                     className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
-                      isListening
+                      isListening || isRecordingAudio
                         ? 'bg-rose-600 text-white animate-pulse'
                         : 'bg-slate-900 dark:bg-slate-700 text-white hover:bg-slate-800'
                     }`}
                   >
-                    {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                    {isListening ? 'Stop Mic' : 'Speak'}
+                    {isListening || isRecordingAudio ? (
+                      <MicOff className="w-4 h-4" />
+                    ) : (
+                      <Mic className="w-4 h-4" />
+                    )}
+                    {isRecordingAudio ? 'Finish Audio' : isListening ? 'Stop Mic' : 'Speak'}
                   </button>
                   <button
                     type="button"
-                    disabled={voiceParsing || !transcript.trim()}
-                    onClick={() => handleParseVoice()}
+                    disabled={voiceParsing || (!transcript.trim() && !isRecordingAudio)}
+                    onClick={() => (isRecordingAudio ? stopAudioRecording() : handleParseVoice())}
                     className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold"
                   >
                     {voiceParsing ? (

@@ -5,6 +5,7 @@ import { aiLimiter } from '../middleware/rate-limit.middleware';
 import { VitalsAiService } from '../services/vitals-ai.service';
 import {
   extractVitalsFromImage,
+  extractVitalsFromAudio,
   parseVitalsFromVoiceInput,
 } from '../services/vitals-capture.service';
 import { Role } from '../types/role';
@@ -186,6 +187,41 @@ router.post('/parse-voice', aiLimiter, async (req: Request, res: Response, next:
     }
 
     const result = await parseVitalsFromVoiceInput(transcript);
+    return res.json({
+      success: true,
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * POST /api/vitals/extract-from-audio
+ * Transcribe & extract vitals directly from spoken audio recordings (works on any browser/mobile).
+ */
+router.post('/extract-from-audio', aiLimiter, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { audioBase64, mimeType } = req.body || {};
+    if (typeof audioBase64 !== 'string' || !audioBase64.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please record an audio clip of your readings first.',
+      });
+    }
+
+    const result = await extractVitalsFromAudio(
+      audioBase64,
+      typeof mimeType === 'string' ? mimeType : undefined
+    );
+
+    if ('error' in result) {
+      return res.status(result.status).json({
+        success: false,
+        message: result.error,
+      });
+    }
+
     return res.json({
       success: true,
       data: result,

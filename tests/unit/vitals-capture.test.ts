@@ -2,6 +2,8 @@ import {
   parseVitalsTranscript,
   sanitizeExtractedVitals,
   parseImagePayload,
+  parseAudioPayload,
+  getModelCandidates,
   normalizeTemperatureFahrenheit,
 } from '../../src/services/vitals-capture.service';
 
@@ -102,6 +104,25 @@ describe('Vitals Smart Capture Service Unit Tests', () => {
       const huge = 'data:image/png;base64,' + 'A'.repeat(6_500_000);
       const res = parseImagePayload(huge);
       expect('error' in res).toBe(true);
+    });
+  });
+
+  describe('parseAudioPayload & Gemini model priority', () => {
+    it('strips codec parameters like audio/webm;codecs=opus cleanly', () => {
+      const res = parseAudioPayload('data:audio/webm;codecs=opus;base64,GkXfo59ChoEBQveBAULygQ==');
+      expect('error' in res).toBe(false);
+      if (!('error' in res)) {
+        expect(res.mimeType).toBe('audio/webm');
+      }
+    });
+
+    it('honors configured GEMINI_MODEL first with active fallback chain', () => {
+      const prev = process.env.GEMINI_MODEL;
+      process.env.GEMINI_MODEL = 'gemini-3.5-flash-lite';
+      const candidates = getModelCandidates();
+      expect(candidates[0]).toBe('gemini-3.5-flash-lite');
+      expect(candidates).toContain('gemini-flash-lite-latest');
+      process.env.GEMINI_MODEL = prev;
     });
   });
 });

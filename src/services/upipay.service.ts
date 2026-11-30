@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 import { generateUPIQR, buildIntentLinks, UPIPay, Environment } from 'upipay';
 import { prisma } from '../lib/prisma';
-import { env } from '../config/env';
-import { BadRequestError, NotFoundError } from '../utils/errors';
+import { env, getPaymentSigningSecret } from '../config/env';
+import { BadRequestError, NotFoundError, ServiceUnavailableError } from '../utils/errors';
 import { doctorPayoutService } from './doctor-payout.service';
 
 export interface UPIQRDetails {
@@ -216,6 +216,11 @@ export class UPIPayService {
       upiId?: string;
     }
   ) {
+    const receiptSigningKey = getPaymentSigningSecret();
+    if (!receiptSigningKey) {
+      throw new ServiceUnavailableError('Payment service not configured');
+    }
+
     const { appointmentId, utr, upiId } = input;
 
     const appointment = await prisma.appointment.findUnique({
@@ -295,7 +300,7 @@ export class UPIPayService {
       : `UPIPAY_${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
 
     const signature = crypto
-      .createHmac('sha256', env.RAZORPAY_KEY_SECRET)
+      .createHmac('sha256', receiptSigningKey)
       .update(`${orderId}|${transactionId}|UPIPAY_ZERO_COMMISSION`)
       .digest('hex');
 

@@ -39,8 +39,8 @@ export function errorHandler(
     return;
   }
 
-  // Handle known client/domain AppErrors (e.g. 400, 401, 403, 404, 409)
-  if (err instanceof AppError && err.statusCode < 500) {
+  // Handle known operational AppErrors (4xx client errors and intentional 503 Service Unavailable)
+  if (err instanceof AppError && (err.statusCode < 500 || err.statusCode === 503)) {
     res.status(err.statusCode).json({
       success: false,
       message: err.message,

@@ -131,7 +131,33 @@ describe('UPIPay Zero-Commission Service Unit Tests', () => {
     ).rejects.toThrow('You are only authorized to pay for your own appointments.');
   });
 
-  it('should verify UPI payment and confirm appointment atomically', async () => {
+  it('should reject UPI verification with 503 when neither PAYMENT_SIGNING_SECRET nor RAZORPAY_KEY_SECRET is set', async () => {
+    const prevKeySecret = process.env.RAZORPAY_KEY_SECRET;
+    const prevSigningSecret = process.env.PAYMENT_SIGNING_SECRET;
+    delete process.env.RAZORPAY_KEY_SECRET;
+    delete process.env.PAYMENT_SIGNING_SECRET;
+
+    try {
+      await expect(
+        upipayService.verifyUPIPayment('user-pat-3', {
+          appointmentId: 'apt-103',
+          utr: '409182394821',
+        })
+      ).rejects.toMatchObject({
+        statusCode: 503,
+        message: 'Payment service not configured',
+      });
+    } finally {
+      if (prevKeySecret !== undefined) process.env.RAZORPAY_KEY_SECRET = prevKeySecret;
+      if (prevSigningSecret !== undefined) process.env.PAYMENT_SIGNING_SECRET = prevSigningSecret;
+    }
+  });
+
+  it('should verify UPI payment and confirm appointment atomically even when Razorpay keys are unset using PAYMENT_SIGNING_SECRET', async () => {
+    const prevKeySecret = process.env.RAZORPAY_KEY_SECRET;
+    const prevSigningSecret = process.env.PAYMENT_SIGNING_SECRET;
+    delete process.env.RAZORPAY_KEY_SECRET;
+    process.env.PAYMENT_SIGNING_SECRET = 'dedicated_upipay_signing_secret_2026';
     (prisma.appointment.findUnique as jest.Mock).mockResolvedValueOnce({
       id: 'apt-103',
       userId: 'user-pat-3',
@@ -163,18 +189,24 @@ describe('UPIPay Zero-Commission Service Unit Tests', () => {
       status: 'CONFIRMED',
     });
 
-    const result = await upipayService.verifyUPIPayment('user-pat-3', {
-      appointmentId: 'apt-103',
-      utr: '409182394821',
-      upiId: 'patient@okhdfcbank',
-    });
+    try {
+      const result = await upipayService.verifyUPIPayment('user-pat-3', {
+        appointmentId: 'apt-103',
+        utr: '409182394821',
+        upiId: 'patient@okhdfcbank',
+      });
 
-    expect(result.success).toBe(true);
-    expect(result.receipt).toBeDefined();
-    expect(result.receipt.amount).toBe(600);
-    expect(result.receipt.method).toBe('UPI');
-    expect(result.receipt.transactionId).toContain('409182394821');
-    expect(prisma.$transaction).toHaveBeenCalled();
+      expect(result.success).toBe(true);
+      expect(result.receipt).toBeDefined();
+      expect(result.receipt.amount).toBe(600);
+      expect(result.receipt.method).toBe('UPI');
+      expect(result.receipt.transactionId).toContain('409182394821');
+      expect(prisma.$transaction).toHaveBeenCalled();
+    } finally {
+      if (prevKeySecret !== undefined) process.env.RAZORPAY_KEY_SECRET = prevKeySecret;
+      if (prevSigningSecret === undefined) delete process.env.PAYMENT_SIGNING_SECRET;
+      else process.env.PAYMENT_SIGNING_SECRET = prevSigningSecret;
+    }
   });
 
   it('should serve doctor uploaded clinic QR scanner directly without falling back to platform VPA when doctor uses Scanner Mode', async () => {

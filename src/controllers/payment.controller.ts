@@ -3,10 +3,16 @@ import { paymentService } from '../services/payment.service';
 import { upipayService } from '../services/upipay.service';
 import { createOrderSchema, verifyPaymentSchema } from '../validators/payment.validator';
 import { auditService, AuditAction } from '../services/audit.service';
+import { isRazorpayConfigured, getPaymentSigningSecret } from '../config/env';
+import { ServiceUnavailableError } from '../utils/errors';
 
 export class PaymentController {
   async createOrder(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      if (!isRazorpayConfigured()) {
+        throw new ServiceUnavailableError('Payment service not configured');
+      }
+
       const validatedInput = createOrderSchema.parse(req.body);
       const userId = req.user!.id;
 
@@ -33,6 +39,10 @@ export class PaymentController {
 
   async verifyPayment(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      if (!isRazorpayConfigured()) {
+        throw new ServiceUnavailableError('Payment service not configured');
+      }
+
       const validatedInput = verifyPaymentSchema.parse(req.body);
       const userId = req.user!.id;
 
@@ -59,6 +69,10 @@ export class PaymentController {
 
   async checkout(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      if (!getPaymentSigningSecret()) {
+        throw new ServiceUnavailableError('Payment service not configured');
+      }
+
       const userId = req.user!.id;
       const { appointmentId, method, upiId, cardLast4, bankName } = req.body || {};
 
@@ -142,6 +156,10 @@ export class PaymentController {
    */
   async verifyUPIPay(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      if (!getPaymentSigningSecret()) {
+        throw new ServiceUnavailableError('Payment service not configured');
+      }
+
       const userId = req.user!.id;
       const { appointmentId, utr, upiId } = req.body || {};
 

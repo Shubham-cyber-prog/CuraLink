@@ -5,6 +5,15 @@ dotenv.config();
 
 const isProd = process.env.NODE_ENV === 'production';
 
+const optionalNonEmptyString = () =>
+  z
+    .string()
+    .optional()
+    .transform((val) => {
+      const trimmed = val?.trim();
+      return trimmed && trimmed.length > 0 ? trimmed : undefined;
+    });
+
 const envSchema = z.object({
   PORT: z.string().default('5000').transform((val) => parseInt(val, 10)),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
@@ -52,14 +61,11 @@ const envSchema = z.object({
   DAILY_API_KEY: z.string().optional(),
   DAILY_DOMAIN: z.string().optional(),
 
-  // Payments (Razorpay)
-  RAZORPAY_KEY_ID: isProd
-    ? z.string().min(1, 'RAZORPAY_KEY_ID is required in production')
-    : z.string().default('rzp_test_curalink_dev'),
-  RAZORPAY_KEY_SECRET: isProd
-    ? z.string().min(1, 'RAZORPAY_KEY_SECRET is required in production')
-    : z.string().default('dev_razorpay_secret_key'),
-  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+  // Payments (Razorpay - optional when using direct UPI/scanner or when payment gateway is disabled)
+  RAZORPAY_KEY_ID: optionalNonEmptyString(),
+  RAZORPAY_KEY_SECRET: optionalNonEmptyString(),
+  RAZORPAY_WEBHOOK_SECRET: optionalNonEmptyString(),
+  PAYMENT_SIGNING_SECRET: optionalNonEmptyString(),
 
   // UPIPay Zero-Commission Open-Source UPI Gateway
   UPIPAY_VPA: z.string().default('curalink.health@okaxis'),
@@ -79,9 +85,7 @@ const envSchema = z.object({
   APP_URL: z.string().default('http://localhost:3000'),
   API_URL: z.string().default('http://localhost:5000'),
   EMAIL_ENABLED: z.string().default('true').transform((val) => val === 'true' || val === '1'),
-  RESEND_WEBHOOK_SECRET: isProd
-    ? z.string().min(1, 'RESEND_WEBHOOK_SECRET is required in production')
-    : z.string().optional(),
+  RESEND_WEBHOOK_SECRET: optionalNonEmptyString(),
 
   // Real SMS Notifications (MSG91/Twilio)
   SMS_API_KEY: z.string().optional(),
@@ -116,3 +120,32 @@ if (!_env.success) {
 }
 
 export const env = _env.data;
+
+/**
+ * Returns live Razorpay credentials only when both Key ID and Key Secret are explicitly configured.
+ */
+export function getRazorpayCredentials(): { keyId: string; keySecret: string } | null {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  if (!keyId || !keySecret) {
+    return null;
+  }
+  return { keyId, keySecret };
+}
+
+export function isRazorpayConfigured(): boolean {
+  return getRazorpayCredentials() !== null;
+}
+
+/**
+ * Returns a dedicated secret for internal UPI/checkout receipt HMAC signing.
+ * Uses PAYMENT_SIGNING_SECRET (or legacy RAZORPAY_KEY_SECRET if Razorpay is configured)
+ * and never reuses ENCRYPTION_KEY.
+ */
+export function getPaymentSigningSecret(): string | null {
+  return (
+    process.env.PAYMENT_SIGNING_SECRET?.trim() ||
+    process.env.RAZORPAY_KEY_SECRET?.trim() ||
+    null
+  );
+}

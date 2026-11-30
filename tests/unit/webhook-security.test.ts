@@ -2,6 +2,19 @@ import request from 'supertest';
 import app from '../../src/app';
 import crypto from 'crypto';
 
+jest.mock('../../src/lib/prisma', () => {
+  const mockInstance: any = {
+    notificationLog: {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+  };
+  return {
+    __esModule: true,
+    default: mockInstance,
+    prisma: mockInstance,
+  };
+});
+
 describe('Resend Webhook Security Tests', () => {
   const originalSecret = process.env.RESEND_WEBHOOK_SECRET;
 
@@ -9,16 +22,24 @@ describe('Resend Webhook Security Tests', () => {
     process.env.RESEND_WEBHOOK_SECRET = originalSecret;
   });
 
-  it('should reject requests with 500 when RESEND_WEBHOOK_SECRET is not configured', async () => {
+  it('should reject requests with 503 when RESEND_WEBHOOK_SECRET is not configured or whitespace', async () => {
     delete process.env.RESEND_WEBHOOK_SECRET;
 
     const response = await request(app)
       .post('/api/webhooks/resend')
       .send({ type: 'email.delivered', data: { id: 'msg_123' } });
 
-    expect(response.status).toBe(500);
+    expect(response.status).toBe(503);
     expect(response.body.success).toBe(false);
-    expect(response.body.message).toMatch(/secret is not configured/i);
+    expect(response.body.message).toMatch(/not configured/i);
+
+    process.env.RESEND_WEBHOOK_SECRET = '   ';
+    const whitespaceRes = await request(app)
+      .post('/api/webhooks/resend')
+      .send({ type: 'email.delivered', data: { id: 'msg_123' } });
+
+    expect(whitespaceRes.status).toBe(503);
+    expect(whitespaceRes.body.success).toBe(false);
   });
 
   it('should reject requests with 401 when signature headers are missing or invalid', async () => {

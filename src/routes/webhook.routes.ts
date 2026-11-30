@@ -58,7 +58,7 @@ export function verifyResendWebhook(
  * Handles webhook notifications from Resend for delivery, bounce, and complaint events.
  */
 router.post('/resend', async (req: Request, res: Response): Promise<void> => {
-  const webhookSecret = process.env.RESEND_WEBHOOK_SECRET;
+  const webhookSecret = process.env.RESEND_WEBHOOK_SECRET?.trim();
 
   const svixId = req.headers['svix-id'] as string | undefined;
   const svixTimestamp = req.headers['svix-timestamp'] as string | undefined;
@@ -67,8 +67,8 @@ router.post('/resend', async (req: Request, res: Response): Promise<void> => {
   let rawBody = (req as any).rawBody || (typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
 
   if (!webhookSecret) {
-    console.error('[ResendWebhook] ❌ RESEND_WEBHOOK_SECRET is not configured on the server. Rejecting webhook request.');
-    res.status(500).json({ success: false, message: 'Webhook verification secret is not configured on server' });
+    console.warn('[ResendWebhook] ⚠️ RESEND_WEBHOOK_SECRET is not configured on the server. Rejecting webhook request.');
+    res.status(503).json({ success: false, message: 'Resend webhook service not configured' });
     return;
   }
 

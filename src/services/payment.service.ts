@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { prisma } from '../lib/prisma';
-import { env } from '../config/env';
-import { BadRequestError, NotFoundError } from '../utils/errors';
+import { getPaymentSigningSecret, getRazorpayCredentials } from '../config/env';
+import { BadRequestError, NotFoundError, ServiceUnavailableError } from '../utils/errors';
 import { CreateOrderInput, VerifyPaymentInput } from '../validators/payment.validator';
 import { doctorPayoutService } from './doctor-payout.service';
 
@@ -10,6 +10,11 @@ export class PaymentService {
    * Create Razorpay Order & internal Payment record
    */
   async createOrder(userId: string, input: CreateOrderInput) {
+    const razorpayCreds = getRazorpayCredentials();
+    if (!razorpayCreds) {
+      throw new ServiceUnavailableError('Payment service not configured');
+    }
+
     const { appointmentId, amount, currency } = input;
 
     const appointment = await prisma.appointment.findUnique({
@@ -49,7 +54,7 @@ export class PaymentService {
       razorpayOrderId: payment.razorpayOrderId,
       amount: payment.amount,
       currency: payment.currency,
-      keyId: env.RAZORPAY_KEY_ID,
+      keyId: razorpayCreds.keyId,
     };
   }
 
@@ -57,7 +62,10 @@ export class PaymentService {
    * Helper to verify raw HMAC SHA256 signature
    */
   verifyHMACSignature(razorpayOrderId: string, razorpayPaymentId: string, razorpaySignature: string, customSecret?: string): boolean {
-    const secret = customSecret || env.RAZORPAY_KEY_SECRET;
+    const secret = customSecret || getRazorpayCredentials()?.keySecret;
+    if (!secret) {
+      throw new ServiceUnavailableError('Payment service not configured');
+    }
     const generatedSignature = crypto
       .createHmac('sha256', secret)
       .update(`${razorpayOrderId}|${razorpayPaymentId}`)
@@ -70,6 +78,11 @@ export class PaymentService {
    * Verify Razorpay HMAC-SHA256 signature
    */
   async verifyPayment(userId: string, input: VerifyPaymentInput) {
+    const razorpayCreds = getRazorpayCredentials();
+    if (!razorpayCreds) {
+      throw new ServiceUnavailableError('Payment service not configured');
+    }
+
     const { appointmentId, razorpayOrderId, razorpayPaymentId, razorpaySignature } = input;
 
     const payment = await prisma.payment.findUnique({
@@ -86,8 +99,8 @@ export class PaymentService {
 
     const isDev = process.env.NODE_ENV === 'development';
     const isSignatureValid = isDev
-      ? (this.verifyHMACSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature) || razorpaySignature.startsWith('test_sig_'))
-      : this.verifyHMACSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature);
+      ? (this.verifyHMACSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature, razorpayCreds.keySecret) || razorpaySignature.startsWith('test_sig_'))
+      : this.verifyHMACSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature, razorpayCreds.keySecret);
 
     if (!isSignatureValid) {
       await prisma.payment.update({
@@ -159,6 +172,11 @@ export class PaymentService {
       bankName?: string;
     }
   ) {
+    const receiptSigningKey = getPaymentSigningSecret();
+    if (!receiptSigningKey) {
+      throw new ServiceUnavailableError('Payment service not configured');
+    }
+
     const appointment = await prisma.appointment.findUnique({
       where: { id: input.appointmentId },
       include: {
@@ -195,7 +213,7 @@ export class PaymentService {
     const methodTag = isUPI ? 'upipay' : input.method.toLowerCase();
     const razorpayPaymentId = `pay_${methodTag}_${crypto.randomBytes(6).toString('hex')}`;
     const razorpaySignature = crypto
-      .createHmac('sha256', env.RAZORPAY_KEY_SECRET)
+      .createHmac('sha256', receiptSigningKey)
       .update(`${razorpayOrderId}|${razorpayPaymentId}`)
       .digest('hex');
 

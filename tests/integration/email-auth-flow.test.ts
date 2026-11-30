@@ -169,7 +169,6 @@ describe('Transactional Email & Auth Flow Integration Tests', () => {
           password: 'Password123!',
           name: 'Test Patient',
           role: 'PATIENT',
-          turnstileToken: '1x00000000000000000000AA',
         });
 
       expect(res.status).toBe(201);
@@ -235,7 +234,6 @@ describe('Transactional Email & Auth Flow Integration Tests', () => {
           password: 'Password123!',
           name: 'Dr. Gregory House',
           role: 'DOCTOR',
-          turnstileToken: '1x00000000000000000000AA',
         });
 
       expect(res.status).toBe(201);
@@ -282,7 +280,6 @@ describe('Transactional Email & Auth Flow Integration Tests', () => {
         .post('/api/auth/forgot-password')
         .send({
           email: 'unknown_user_12345@example.com',
-          turnstileToken: '1x00000000000000000000AA',
         });
 
       expect(res.status).toBe(200);

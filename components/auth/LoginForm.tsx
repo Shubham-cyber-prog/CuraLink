@@ -7,7 +7,6 @@ import { ShieldCheck, Lock, Loader2, ArrowRight, Fingerprint, ArrowLeft, KeyRoun
 import { PasswordInput } from "./PasswordInput";
 import { AuthError } from "./AuthError";
 import { GoogleAuthButton } from "./GoogleAuthButton";
-import { TurnstileWidget } from "./TurnstileWidget";
 import {
   getStoredBiometric,
   isPlatformBiometricSupported,
@@ -27,7 +26,6 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(false);
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -60,15 +58,6 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
     return "";
   };
 
-  const handleTurnstileVerify = useCallback((token: string) => {
-    setTurnstileToken(token);
-    setError(null);
-  }, []);
-
-  const handleTurnstileExpire = useCallback(() => {
-    setTurnstileToken(null);
-  }, []);
-
   const finishLogin = (user: Record<string, unknown>, token: string) => {
     if (rememberMe) localStorage.setItem("curalink_token", token);
     else sessionStorage.setItem("curalink_token", token);
@@ -98,8 +87,6 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
     setError(null);
     if (!validate()) return;
 
-    const tokenToSend = turnstileToken || "dev_bypass_token";
-
     setIsLoading(true);
     try {
       let csrfToken = "";
@@ -117,13 +104,12 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
         "Content-Type": "application/json",
       };
       if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
-      if (tokenToSend) headers["X-Turnstile-Token"] = tokenToSend;
 
       const res = await fetch(`${API_BASE}/auth/login`, {
         method: "POST",
         headers,
         credentials: "include",
-        body: JSON.stringify({ email: email.trim().toLowerCase(), password, turnstileToken: tokenToSend }),
+        body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
       });
       let data: any = {};
       try {
@@ -456,14 +442,6 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
           </span>
         </label>
       </div>
-
-      {/* Cloudflare Turnstile Bot Protection - Compact */}
-      <TurnstileWidget
-        action="login"
-        onVerify={handleTurnstileVerify}
-        onExpire={handleTurnstileExpire}
-        onError={handleTurnstileExpire}
-      />
 
       {/* Submit Button - Compact Height (h-10) */}
       <button

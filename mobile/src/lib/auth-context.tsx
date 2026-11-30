@@ -34,10 +34,10 @@ interface AuthState {
 }
 
 interface AuthContextValue extends AuthState {
-  login: (email: string, password: string, turnstileToken?: string) => Promise<LoginResult>;
+  login: (email: string, password: string) => Promise<LoginResult>;
   verifyTwoFactorLogin: (tempToken: string, code: string) => Promise<void>;
   loginWithBiometric: () => Promise<void>;
-  register: (name: string, email: string, password: string, role: 'PATIENT' | 'DOCTOR', turnstileToken?: string) => Promise<void>;
+  register: (name: string, email: string, password: string, role: 'PATIENT' | 'DOCTOR') => Promise<void>;
   loginWithGoogle: (googleToken: string) => Promise<void>;
   loginWithToken: (authToken: string, refreshToken?: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -182,7 +182,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [state.isAuthenticated, state.isLoading, state.user?.role, segments, router, rootNavigationState?.key]);
 
-  const login = useCallback(async (email: string, password: string, turnstileToken?: string): Promise<LoginResult> => {
+  const login = useCallback(async (email: string, password: string): Promise<LoginResult> => {
     const res = await api.post<{
       requiresTwoFactor?: boolean;
       tempToken?: string;
@@ -194,7 +194,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }>('/auth/login', {
       email,
       password,
-      turnstileToken,
     });
 
     if (res.data?.requiresTwoFactor && res.data?.tempToken) {
@@ -277,13 +276,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const register = useCallback(
-    async (name: string, email: string, password: string, role: 'PATIENT' | 'DOCTOR', turnstileToken?: string) => {
+    async (name: string, email: string, password: string, role: 'PATIENT' | 'DOCTOR') => {
       const res = await api.post<{ token?: string; accessToken?: string; refreshToken?: string; user: User }>('/auth/register', {
         name,
         email,
         password,
         role,
-        turnstileToken,
       });
       const authToken = res.data?.token || res.data?.accessToken;
       if (authToken && res.data?.user) {

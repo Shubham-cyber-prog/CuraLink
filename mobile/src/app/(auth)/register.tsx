@@ -7,7 +7,6 @@ import { Input } from '../../components/Input';
 import { MotionView, MotionPressable } from '../../components/Motion';
 import { PasswordStrength } from '../../components/PasswordStrength';
 import { GoogleAuthButton } from '../../components/GoogleAuthButton';
-import { TurnstileWidget } from '../../components/TurnstileWidget';
 import { useAuth } from '../../lib/auth-context';
 import { useTheme } from '../../lib/theme-context';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -23,7 +22,6 @@ export default function RegisterScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'PATIENT' | 'DOCTOR'>('PATIENT');
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -42,14 +40,10 @@ export default function RegisterScreen() {
   const handleRegister = async () => {
     setError('');
     if (!validate()) return;
-    if (!__DEV__ && !turnstileToken) {
-      setError('Please complete the security check to continue');
-      return;
-    }
 
     setIsLoading(true);
     try {
-      await register(name.trim(), email.trim().toLowerCase(), password, role, turnstileToken || undefined);
+      await register(name.trim(), email.trim().toLowerCase(), password, role);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Registration failed. Please try again.');
     } finally {
@@ -255,23 +249,12 @@ export default function RegisterScreen() {
                 <PasswordStrength password={password} />
               </View>
 
-              {!__DEV__ && (
-                <TurnstileWidget
-                  onVerify={(token) => {
-                    setTurnstileToken(token);
-                    setError('');
-                  }}
-                  onExpire={() => setTurnstileToken(null)}
-                  onError={() => setTurnstileToken(null)}
-                />
-              )}
-
               <View className="mt-3">
                 <Button
                   title={isLoading ? 'Creating account...' : 'Create Account'}
                   onPress={handleRegister}
                   isLoading={isLoading}
-                  disabled={isLoading || (!__DEV__ && !turnstileToken)}
+                  disabled={isLoading}
                   className="w-full"
                 />
               </View>

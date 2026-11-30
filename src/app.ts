@@ -52,7 +52,6 @@ app.use(
           'https://accounts.google.com',
           'https://gsi.gstatic.com',
           'https://apis.google.com',
-          'https://challenges.cloudflare.com',
           'https://meet.jit.si',
         ],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://accounts.google.com', 'https://fonts.googleapis.com'],
@@ -61,7 +60,6 @@ app.use(
         frameSrc: [
           "'self'",
           'https://accounts.google.com',
-          'https://challenges.cloudflare.com',
           'https://meet.jit.si',
         ],
         connectSrc: [
@@ -80,7 +78,6 @@ app.use(
           'https://oauth2.googleapis.com',
           'https://www.googleapis.com',
           'https://nominatim.openstreetmap.org',
-          'https://challenges.cloudflare.com',
           'https://meet.jit.si',
           'wss://meet.jit.si',
           'https://*.sentry.io',
@@ -135,7 +132,6 @@ app.use(
       'Content-Type',
       'Authorization',
       'X-CSRF-Token',
-      'X-Turnstile-Token',
       'X-Client-Platform',
       'sentry-trace',
       'baggage',

@@ -5,7 +5,6 @@ import { ArrowLeft, KeyRound } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
-import { TurnstileWidget } from '../../components/TurnstileWidget';
 import { api } from '../../lib/api';
 import { useTheme } from '../../lib/theme-context';
 
@@ -14,7 +13,6 @@ export default function ForgotPasswordScreen() {
   const { isDark } = useTheme();
   const [email, setEmail] = useState('');
   const [emailError, setEmailError] = useState('');
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSent, setIsSent] = useState(false);
 
@@ -23,16 +21,11 @@ export default function ForgotPasswordScreen() {
       setEmailError('Enter a valid email address.');
       return;
     }
-    if (!__DEV__ && !turnstileToken) {
-      setEmailError('Please complete the bot security check to continue.');
-      return;
-    }
     setEmailError('');
     setIsLoading(true);
     try {
       await api.post('/auth/forgot-password', {
         email: email.trim().toLowerCase(),
-        turnstileToken: turnstileToken || undefined,
       });
       setIsSent(true);
     } catch (err: any) {
@@ -81,24 +74,13 @@ export default function ForgotPasswordScreen() {
                   error={emailError}
                 />
 
-                {/* Cloudflare Turnstile Bot Protection (hidden in dev) */}
-                {!__DEV__ && (
-                  <TurnstileWidget
-                    onVerify={(token) => {
-                      setTurnstileToken(token);
-                      setEmailError('');
-                    }}
-                    onExpire={() => setTurnstileToken(null)}
-                    onError={() => setTurnstileToken(null)}
-                  />
-                )}
               </View>
             )}
             <View className="mt-4">
               <Button
                 title={isSent ? 'Back to sign in' : isLoading ? 'Sending link...' : 'Send reset link'}
                 onPress={isSent ? () => router.back() : handleSubmit}
-                disabled={!isSent && (isLoading || (!__DEV__ && !turnstileToken))}
+                disabled={!isSent && isLoading}
                 isLoading={isLoading}
               />
             </View>

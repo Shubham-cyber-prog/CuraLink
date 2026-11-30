@@ -15,13 +15,11 @@ export const registerSchema = z.object({
       message: 'Public registration for ADMIN role is strictly forbidden',
     })
     .default(Role.PATIENT),
-  turnstileToken: z.string().optional(),
 });
 
 export const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email('Invalid email address'),
   password: z.string().min(1, 'Password is required'),
-  turnstileToken: z.string().optional(),
 });
 
 export const googleLoginSchema = z.object({
@@ -36,7 +34,6 @@ export type GoogleLoginInput = z.infer<typeof googleLoginSchema>;
 
 export const forgotPasswordSchema = z.object({
   email: z.string().trim().toLowerCase().email('Invalid email address'),
-  turnstileToken: z.string().optional(),
 });
 
 export const resetPasswordSchema = z.object({

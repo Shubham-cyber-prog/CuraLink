@@ -33,8 +33,6 @@ describe('Environment Configuration & Validation Tests', () => {
     process.env.DATABASE_URL = 'postgresql://test:test@localhost:5432/test';
     process.env.JWT_SECRET = 'a'.repeat(32);
     process.env.ENCRYPTION_KEY = 'a'.repeat(64);
-    process.env.TURNSTILE_SECRET_KEY = '0x4AAAAAAAxRealSecretKey123';
-    process.env.TURNSTILE_SITE_KEY = '0x4AAAAAAAxRealSiteKey123';
     process.env.PRESCRIPTION_SECRET = 'super-secret-prescription-key-2026';
     delete process.env.RAZORPAY_KEY_ID;
     delete process.env.RAZORPAY_KEY_SECRET;
@@ -71,30 +69,11 @@ describe('Environment Configuration & Validation Tests', () => {
     expect(env.DATABASE_POOL_TIMEOUT).toBe('30');
   });
 
-  it('should fail fast at startup in production if Turnstile dummy secret key is used', () => {
-    process.env.NODE_ENV = 'production';
-    process.env.DATABASE_URL = 'postgresql://test:test@localhost:5432/test';
-    process.env.JWT_SECRET = 'a'.repeat(32);
-    process.env.ENCRYPTION_KEY = 'a'.repeat(64);
-    process.env.TURNSTILE_SECRET_KEY = '1x0000000000000000000000000000000AA';
-    process.env.TURNSTILE_SITE_KEY = '1x00000000000000000000AA';
-    process.env.PRESCRIPTION_SECRET = 'super-secret-prescription-key-2026';
-    process.env.RAZORPAY_KEY_ID = 'rzp_live_12345';
-    process.env.RAZORPAY_KEY_SECRET = 'live_secret_key_12345';
-    process.env.RESEND_WEBHOOK_SECRET = 'whsec_prod_12345';
-
-    expect(() => {
-      require('../../src/config/env');
-    }).toThrow(/Fatal: Invalid environment configuration/i);
-  });
-
   it('should fail fast at startup in production if PRESCRIPTION_SECRET is missing', () => {
     process.env.NODE_ENV = 'production';
     process.env.DATABASE_URL = 'postgresql://test:test@localhost:5432/test';
     process.env.JWT_SECRET = 'a'.repeat(32);
     process.env.ENCRYPTION_KEY = 'a'.repeat(64);
-    process.env.TURNSTILE_SECRET_KEY = '0x4AAAAAAAxRealSecretKey123';
-    process.env.TURNSTILE_SITE_KEY = '0x4AAAAAAAxRealSiteKey123';
     delete process.env.PRESCRIPTION_SECRET;
     process.env.RAZORPAY_KEY_ID = 'rzp_live_12345';
     process.env.RAZORPAY_KEY_SECRET = 'live_secret_key_12345';

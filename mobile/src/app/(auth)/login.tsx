@@ -5,7 +5,6 @@ import { Fingerprint, ShieldCheck, ArrowLeft, Mail, Lock, Sparkles } from 'lucid
 import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
 import { MotionView, MotionPressable } from '../../components/Motion';
-import { TurnstileWidget } from '../../components/TurnstileWidget';
 import { useAuth } from '../../lib/auth-context';
 import { useTheme } from '../../lib/theme-context';
 import { GoogleAuthButton } from '../../components/GoogleAuthButton';
@@ -25,7 +24,6 @@ export default function LoginScreen() {
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isBiometricLoading, setIsBiometricLoading] = useState(false);
   const [error, setError] = useState('');
@@ -62,14 +60,10 @@ export default function LoginScreen() {
   const handleLogin = async () => {
     setError('');
     if (!validate()) return;
-    if (!__DEV__ && !turnstileToken) {
-      setError('Please complete the security check to continue');
-      return;
-    }
 
     setIsLoading(true);
     try {
-      const result = await login(email.trim().toLowerCase(), password, turnstileToken || undefined);
+      const result = await login(email.trim().toLowerCase(), password);
       if (result?.requiresTwoFactor && result.tempToken) {
         setTwoFaChallenge({
           tempToken: result.tempToken,
@@ -307,22 +301,11 @@ export default function LoginScreen() {
                     </View>
                   </View>
 
-                  {!__DEV__ && (
-                    <TurnstileWidget
-                      onVerify={(token) => {
-                        setTurnstileToken(token);
-                        setError('');
-                      }}
-                      onExpire={() => setTurnstileToken(null)}
-                      onError={() => setTurnstileToken(null)}
-                    />
-                  )}
-
                   <Button
                     title={isLoading ? 'Signing in...' : 'Sign In'}
                     onPress={handleLogin}
                     isLoading={isLoading}
-                    disabled={isLoading || (!__DEV__ && !turnstileToken)}
+                    disabled={isLoading}
                     className="w-full"
                   />
 

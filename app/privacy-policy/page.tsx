@@ -75,7 +75,7 @@ export default function PrivacyPolicyPage() {
                 <strong className="text-slate-900 dark:text-[#F1F5F9]">Payment & Transaction Data:</strong> Razorpay order IDs, transaction signatures, and payment confirmation statuses. We do not store raw credit card numbers or banking CVVs directly on our servers.
               </li>
               <li>
-                <strong className="text-slate-900 dark:text-[#F1F5F9]">Technical & Security Data:</strong> IP address, device user-agent, session cookies (CSRF tokens, secure JWT tokens), and bot protection verification tokens (Cloudflare Turnstile).
+                <strong className="text-slate-900 dark:text-[#F1F5F9]">Technical & Security Data:</strong> IP address, device user-agent, and session cookies (CSRF tokens, secure JWT tokens).
               </li>
             </ul>
           </section>
@@ -91,7 +91,7 @@ export default function PrivacyPolicyPage() {
               <li>Facilitating video consultations and clinical care between verified medical practitioners and patients.</li>
               <li>Generating and safely storing electronic prescriptions signed by attending clinicians.</li>
               <li>Operating automated AI triage to assist users in understanding symptom severity prior to clinical visits.</li>
-              <li>Preventing automated abuse, credential stuffing, and bot attacks using Cloudflare Turnstile verification.</li>
+              <li>Preventing automated abuse, credential stuffing, and brute-force attacks using API rate limiting and security controls.</li>
               <li>Maintaining immutable audit logs for compliance, security investigation, and access control validation.</li>
             </ul>
           </section>
@@ -140,7 +140,6 @@ export default function PrivacyPolicyPage() {
             <ul className="space-y-2 text-sm list-disc pl-5">
               <li><strong className="text-slate-900 dark:text-[#F1F5F9]">Daily.co:</strong> Real-time WebRTC audio/video consultations. Video streams are encrypted end-to-end and not recorded unless explicitly requested by the patient and doctor.</li>
               <li><strong className="text-slate-900 dark:text-[#F1F5F9]">Razorpay:</strong> Secure payment processing adhering to PCI-DSS Level 1 compliance.</li>
-              <li><strong className="text-slate-900 dark:text-[#F1F5F9]">Cloudflare Turnstile:</strong> Privacy-preserving bot protection with zero third-party cross-site tracking cookies.</li>
             </ul>
           </section>
 

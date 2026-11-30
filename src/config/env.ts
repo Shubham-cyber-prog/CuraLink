@@ -1,3 +1,5 @@
+
+
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
@@ -26,14 +28,6 @@ const envSchema = z.object({
   REFRESH_TOKEN_EXPIRY: z.string().default('7d'),
   ALLOWED_ORIGINS: z.string().default('http://localhost:3000'),
   ENCRYPTION_KEY: z.string().length(64, 'ENCRYPTION_KEY must be a 64-character hex string (32 bytes)'),
-
-  // Cloudflare Turnstile (fail fast in production if missing or using test dummy key)
-  TURNSTILE_SECRET_KEY: isProd
-    ? z.string().min(1, 'TURNSTILE_SECRET_KEY is required in production')
-    : z.string().default('1x0000000000000000000000000000000AA'),
-  TURNSTILE_SITE_KEY: isProd
-    ? z.string().min(1, 'TURNSTILE_SITE_KEY is required in production')
-    : z.string().default('1x00000000000000000000AA'),
 
   // E-Prescription Digital Signature Secret
   PRESCRIPTION_SECRET: isProd
@@ -99,16 +93,6 @@ const envSchema = z.object({
 
   // Error Monitoring (Sentry)
   SENTRY_DSN: z.string().optional(),
-}).superRefine((data, ctx) => {
-  if (data.NODE_ENV === 'production') {
-    if (data.TURNSTILE_SECRET_KEY === '1x0000000000000000000000000000000AA') {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['TURNSTILE_SECRET_KEY'],
-        message: 'Production cannot use Cloudflare dummy Turnstile secret key',
-      });
-    }
-  }
 });
 
 const _env = envSchema.safeParse(process.env);

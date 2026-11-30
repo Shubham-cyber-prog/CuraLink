@@ -8,7 +8,6 @@ import { PasswordInput } from "./PasswordInput";
 import { PasswordStrength } from "./PasswordStrength";
 import { AuthError } from "./AuthError";
 import { GoogleAuthButton } from "./GoogleAuthButton";
-import { TurnstileWidget } from "./TurnstileWidget";
 import { getApiBase } from "@/lib/api";
 
 const API_BASE = getApiBase();
@@ -23,7 +22,6 @@ export function SignupForm() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [role, setRole] = useState<RoleOption>("PATIENT");
   const [agreedToTerms, setAgreedToTerms] = useState(false);
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -35,20 +33,6 @@ export function SignupForm() {
       return copy;
     });
   };
-
-  const handleTurnstileVerify = useCallback((token: string) => {
-    setTurnstileToken(token);
-    setFieldErrors((prev) => {
-      if (!prev.turnstile) return prev;
-      const copy = { ...prev };
-      delete copy.turnstile;
-      return copy;
-    });
-  }, []);
-
-  const handleTurnstileExpire = useCallback(() => {
-    setTurnstileToken(null);
-  }, []);
 
   const validate = useCallback(() => {
     const errors: Record<string, string> = {};
@@ -72,11 +56,6 @@ export function SignupForm() {
     setError(null);
     if (!validate()) return;
 
-    if (!turnstileToken) {
-      setError("Please complete the bot security check to continue.");
-      return;
-    }
-
     setIsLoading(true);
     try {
       const csrfRes = await fetch(`${API_BASE}/auth/csrf-token`);
@@ -88,7 +67,6 @@ export function SignupForm() {
         headers: { 
           "Content-Type": "application/json",
           "X-CSRF-Token": csrfToken,
-          "X-Turnstile-Token": turnstileToken,
         },
         credentials: "include",
         body: JSON.stringify({
@@ -96,7 +74,6 @@ export function SignupForm() {
           email: email.trim().toLowerCase(),
           password,
           role,
-          turnstileToken,
         }),
       });
       const data = await res.json();
@@ -347,14 +324,6 @@ export function SignupForm() {
           {fieldErrors.terms}
         </span>
       )}
-
-      {/* Cloudflare Turnstile Bot Protection - Compact */}
-      <TurnstileWidget
-        action="signup"
-        onVerify={handleTurnstileVerify}
-        onExpire={handleTurnstileExpire}
-        onError={handleTurnstileExpire}
-      />
 
       {/* Submit Button - Compact Height (h-10) */}
       <button

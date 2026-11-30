@@ -103,7 +103,7 @@ export default function TermsOfServicePage() {
               <li>Provide accurate, current, and complete personal and medical history information.</li>
               <li>Maintain the strict confidentiality of your account credentials and one-time codes.</li>
               <li>Not record audio, video, or screen captures of consultations without express mutual consent from the attending physician.</li>
-              <li>Not use automated scripts, bots, or scraping tools on the platform (enforced via Cloudflare Turnstile).</li>
+              <li>Not use automated scripts, bots, or scraping tools on the platform.</li>
             </ul>
           </section>
 

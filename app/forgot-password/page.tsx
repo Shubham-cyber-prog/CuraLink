@@ -1,30 +1,19 @@
 "use client";
 
-import React, { useState, useCallback } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { AuthLayout } from "@/components/auth/AuthLayout";
 import { AuthError } from "@/components/auth/AuthError";
-import { TurnstileWidget } from "@/components/auth/TurnstileWidget";
 import { Mail, ArrowLeft, CheckCircle } from "lucide-react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSuccess, setIsSuccess] = useState(false);
   const [emailError, setEmailError] = useState("");
-
-  const handleTurnstileVerify = useCallback((token: string) => {
-    setTurnstileToken(token);
-    setError(null);
-  }, []);
-
-  const handleTurnstileExpire = useCallback(() => {
-    setTurnstileToken(null);
-  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -40,11 +29,6 @@ export default function ForgotPasswordPage() {
       return;
     }
 
-    if (!turnstileToken) {
-      setError("Please complete the bot security check to continue.");
-      return;
-    }
-
     setIsLoading(true);
     try {
       const csrfRes = await fetch(`${API_BASE}/auth/csrf-token`);
@@ -56,10 +40,9 @@ export default function ForgotPasswordPage() {
         headers: { 
           "Content-Type": "application/json",
           "X-CSRF-Token": csrfToken,
-          "X-Turnstile-Token": turnstileToken,
         },
         credentials: "omit",
-        body: JSON.stringify({ email: email.trim().toLowerCase(), turnstileToken }),
+        body: JSON.stringify({ email: email.trim().toLowerCase() }),
       });
       const data = await res.json();
 
@@ -128,17 +111,9 @@ export default function ForgotPasswordPage() {
             {emailError && <span className="text-xs text-red-600 dark:text-red-400 font-medium">{emailError}</span>}
           </div>
 
-          {/* Cloudflare Turnstile Bot Protection */}
-          <TurnstileWidget
-            action="forgot-password"
-            onVerify={handleTurnstileVerify}
-            onExpire={handleTurnstileExpire}
-            onError={handleTurnstileExpire}
-          />
-
           <button
             type="submit"
-            disabled={isLoading || !turnstileToken}
+            disabled={isLoading}
             className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-sm font-semibold text-white shadow-sm shadow-teal-700/20 transition-all duration-150 ease-out focus:outline-none focus:ring-2 focus:ring-teal-500/40 focus:ring-offset-2 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isLoading ? (

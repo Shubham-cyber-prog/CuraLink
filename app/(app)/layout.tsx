@@ -8,8 +8,7 @@ import { TopNavbar } from "@/components/layout/TopNavbar";
 import { FloatingMobileNav } from "@/components/layout/FloatingMobileNav";
 import { PageTransition } from "@/components/layout/PageTransition";
 import { MotionProvider } from "@/components/motion/MotionProvider";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+import { getApiBase } from "@/lib/api";
 
 type AppRole = "PATIENT" | "DOCTOR" | "ADMIN";
 
@@ -78,7 +77,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         const headers: Record<string, string> = {};
         if (token) headers["Authorization"] = `Bearer ${token}`;
 
-        const res = await fetch(`${API_BASE}/auth/me`, {
+        const res = await fetch(`${getApiBase()}/auth/me`, {
           headers,
           credentials: "include",
         });

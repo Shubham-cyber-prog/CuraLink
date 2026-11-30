@@ -5,16 +5,51 @@
  */
 
 export function getApiBase(): string {
+  // 1. Primary: Explicit Next.js public environment variable (configured on Vercel / .env)
+  const envUrl = process.env.NEXT_PUBLIC_API_URL;
+  if (typeof envUrl === "string" && envUrl.trim().length > 0) {
+    const trimmed = envUrl.trim().replace(/\/+$/, "").replace(/(\/api)+$/i, "");
+    return trimmed ? `${trimmed}/api` : "/api";
+  }
+
+  // 2. Client-side browser resolution
   if (typeof window !== "undefined") {
     const hostname = window.location.hostname;
-    if (hostname && hostname !== "localhost" && hostname !== "127.0.0.1") {
+    const protocol = window.location.protocol;
+
+    // Any HTTPS deployment or Vercel/CuraLink host must never construct window.location.hostname:5000
+    if (
+      protocol === "https:" ||
+      hostname.endsWith(".vercel.app") ||
+      hostname.includes("curalink")
+    ) {
+      return "https://curalink-backend-api.onrender.com/api";
+    }
+
+    // Local HTTP LAN testing only (RFC 1918 private IPv4 ranges on local WiFi)
+    const isPrivateLanIp =
+      hostname.startsWith("192.168.") ||
+      hostname.startsWith("10.") ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(hostname);
+
+    if (protocol === "http:" && isPrivateLanIp) {
       return `http://${hostname}:5000/api`;
     }
+
+    if (hostname === "localhost" || hostname === "127.0.0.1") {
+      return "http://localhost:5000/api";
+    }
   }
-  return process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+
+  // 3. Server-side / production build fallback
+  if (process.env.NODE_ENV === "production") {
+    return "https://curalink-backend-api.onrender.com/api";
+  }
+
+  return "http://localhost:5000/api";
 }
 
-const API_BASE = getApiBase();
+export const API_BASE = getApiBase();
 
 export function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
@@ -22,21 +57,36 @@ export function getCookie(name: string): string | null {
   return match ? decodeURIComponent(match[2]) : null;
 }
 
+function isSameOriginApi(apiBase: string): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return new URL(apiBase, window.location.origin).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 let cachedCsrfToken: string | null = null;
 
 export async function getCsrfToken(forceFresh = false): Promise<string> {
+  const apiBase = getApiBase();
+  const sameOrigin = isSameOriginApi(apiBase);
+
   if (!forceFresh) {
     if (cachedCsrfToken) return cachedCsrfToken;
-    const existingCookie = getCookie("curalink_csrf");
-    if (existingCookie) {
-      cachedCsrfToken = existingCookie;
-      return existingCookie;
+    // Only trust local document.cookie when frontend and backend share the same origin
+    if (sameOrigin) {
+      const existingCookie = getCookie("curalink_csrf");
+      if (existingCookie) {
+        cachedCsrfToken = existingCookie;
+        return existingCookie;
+      }
     }
   }
 
-  // Fetch fresh token from endpoint with credentials: "include" so browser saves the cookie
+  // Fetch fresh token from endpoint with credentials: "include" so browser stores backend cookie
   try {
-    const res = await fetch(`${API_BASE}/auth/csrf-token`, {
+    const res = await fetch(`${apiBase}/auth/csrf-token`, {
       method: "GET",
       credentials: "include",
     });
@@ -44,7 +94,7 @@ export async function getCsrfToken(forceFresh = false): Promise<string> {
       const data = await res.json();
       if (data.token) {
         cachedCsrfToken = data.token;
-        if (typeof document !== "undefined") {
+        if (sameOrigin && typeof document !== "undefined") {
           try {
             document.cookie = `curalink_csrf=${data.token}; path=/; SameSite=Lax`;
           } catch {}
@@ -72,8 +122,10 @@ export interface ApiResponse<T = any> {
 }
 
 async function request<T = any>(endpoint: string, options: RequestOptions = {}): Promise<ApiResponse<T>> {
-  const cleanEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
-  let url = `${API_BASE}${cleanEndpoint}`;
+  const normalizedEndpoint = endpoint.replace(/^\/?api(?=\/|$)/i, "");
+  const cleanEndpoint = normalizedEndpoint.startsWith("/") ? normalizedEndpoint : `/${normalizedEndpoint}`;
+  const apiBase = getApiBase();
+  let url = `${apiBase}${cleanEndpoint}`;
 
   if (options.params) {
     const query = new URLSearchParams();

@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { isGeminiConfigured } from "@/lib/gemini";
+import { getApiBase } from "@/lib/api";
 import {
   detectEmergency,
   DISCLAIMER,
@@ -106,7 +107,7 @@ function parseGeminiJson(text: string): Partial<SymptomAnalysis> | null {
  */
 async function fetchMatchingVerifiedDoctors(recommendedSpecialist: string, symptomText: string) {
   try {
-    const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+    const apiBase = getApiBase();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 1500);
     const res = await fetch(`${apiBase}/doctors/verified`, {

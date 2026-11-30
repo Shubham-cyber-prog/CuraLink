@@ -12,8 +12,7 @@ import { Doctor } from "@/types/doctor";
 import { ReviewCard } from "@/components/doctors/ReviewCard";
 import { QualificationList } from "@/components/doctors/QualificationList";
 import { AvailabilitySlotPicker } from "@/components/doctors/AvailabilitySlotPicker";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+import { getApiBase } from "@/lib/api";
 
 export default function DoctorProfilePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -30,7 +29,7 @@ export default function DoctorProfilePage({ params }: { params: Promise<{ id: st
     try {
       setIsLoading(true);
       setError(null);
-      const res = await fetch(`${API_BASE}/doctors/${id}`);
+      const res = await fetch(`${getApiBase()}/doctors/${id}`);
       if (res.status === 404) {
         setDoctor(null);
         return;

@@ -21,6 +21,7 @@ import { DoctorCard } from "@/components/doctors/DoctorCard";
 import { LocationInfo, LocationSelector } from "@/components/layout/LocationSelector";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { AIDoctorRecommender } from "@/components/ai/AIDoctorRecommender";
+import { getApiBase } from "@/lib/api";
 
 const SPECIALTIES = [
   "All",
@@ -84,7 +85,7 @@ export default function FindDoctorPage() {
         setError(null);
         setUsedNationwideFallback(false);
 
-        const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+        const apiBase = getApiBase();
         const cityToFilter = shouldFilter ? (targetCity ?? userLocation.city) : undefined;
         const url =
           cityToFilter && cityToFilter.toLowerCase() !== "all"

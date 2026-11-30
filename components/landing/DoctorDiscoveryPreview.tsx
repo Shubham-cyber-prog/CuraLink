@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Star, Clock, ArrowRight, CheckCircle2, UserX } from "lucide-react";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
+import { getApiBase } from "@/lib/api";
 
 interface DoctorCardData {
   id: string;
@@ -23,7 +24,7 @@ export function DoctorDiscoveryPreview() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+    const apiBase = getApiBase();
     fetch(`${apiBase}/doctors/verified`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {

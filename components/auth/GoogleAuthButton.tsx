@@ -4,7 +4,7 @@ import { useGoogleLogin } from "@react-oauth/google";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { getApiBase } from "@/lib/api";
+import { getApiBase, getCsrfToken } from "@/lib/api";
 
 interface GoogleAuthButtonProps {
   label?: string;
@@ -16,21 +16,14 @@ interface GoogleAuthButtonProps {
 export function GoogleAuthButton({ label = "Continue with Google", role, onError, onSuccess }: GoogleAuthButtonProps) {
   const [isLoading, setIsLoading] = useState(false);
   const router = useRouter();
-  const API_BASE = getApiBase();
-
   const login = useGoogleLogin({
     onSuccess: async (tokenResponse) => {
       try {
         setIsLoading(true);
         // Send the access token to our backend for verification and JWT creation
-        // Fetch CSRF token first (safely fallback if CSRF endpoint fails or route is exempt)
         let csrfToken = "";
         try {
-          const csrfRes = await fetch(`${API_BASE}/auth/csrf-token`);
-          if (csrfRes.ok) {
-            const csrfData = await csrfRes.json();
-            csrfToken = csrfData.token || "";
-          }
+          csrfToken = await getCsrfToken();
         } catch (csrfErr) {
           console.warn("Could not retrieve CSRF token, proceeding without it:", csrfErr);
         }
@@ -51,7 +44,7 @@ export function GoogleAuthButton({ label = "Continue with Google", role, onError
           selectedRole = "PATIENT";
         }
 
-        const res = await fetch(`${API_BASE}/auth/google`, {
+        const res = await fetch(`${getApiBase()}/auth/google`, {
           method: "POST",
           headers,
           credentials: "include",
@@ -94,7 +87,7 @@ export function GoogleAuthButton({ label = "Continue with Google", role, onError
         if (onError) {
           onError(
             isNetworkError
-              ? "Unable to connect to the backend server (http://localhost:5000). Please ensure the backend server is running."
+              ? "Unable to connect to the backend server. Please ensure the backend server is running."
               : "Unable to complete Google authentication. Please try again."
           );
         }

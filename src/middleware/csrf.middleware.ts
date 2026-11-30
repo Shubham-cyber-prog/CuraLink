@@ -22,16 +22,22 @@ const EXEMPT_PATHS = [
   '/api/risk/urgency',
 ];
 
+export function getCsrfCookieOptions() {
+  const isProduction = process.env.NODE_ENV === 'production';
+  return {
+    httpOnly: false, // Must be readable by client JS to send in header
+    secure: isProduction,
+    // Cross-origin deployments (Vercel -> Render) require SameSite=None; Secure for credentials: "include"
+    sameSite: (isProduction ? 'none' : 'lax') as 'none' | 'lax',
+    path: '/',
+  };
+}
+
 export function csrfProtection(req: Request, res: Response, next: NextFunction): void {
   // Generate or return token on explicit request
   if (req.path === '/api/auth/csrf-token') {
     const token = req.cookies?.curalink_csrf || crypto.randomBytes(32).toString('hex');
-    res.cookie('curalink_csrf', token, {
-      httpOnly: false, // Must be readable by client JS to send in header
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-    });
+    res.cookie('curalink_csrf', token, getCsrfCookieOptions());
     res.status(200).json({ success: true, token });
     return;
   }
@@ -40,12 +46,7 @@ export function csrfProtection(req: Request, res: Response, next: NextFunction):
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
     if (!req.cookies?.curalink_csrf) {
       const token = crypto.randomBytes(32).toString('hex');
-      res.cookie('curalink_csrf', token, {
-        httpOnly: false, // Must be readable by client JS
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
-        path: '/',
-      });
+      res.cookie('curalink_csrf', token, getCsrfCookieOptions());
     }
   }
 

@@ -8,8 +8,7 @@ import { PasswordInput } from "@/components/auth/PasswordInput";
 import { PasswordStrength } from "@/components/auth/PasswordStrength";
 import { AuthError } from "@/components/auth/AuthError";
 import { CheckCircle, ArrowLeft } from "lucide-react";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+import { getApiBase, getCsrfToken } from "@/lib/api";
 
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
@@ -46,17 +45,17 @@ function ResetPasswordForm() {
 
     setIsLoading(true);
     try {
-      const csrfRes = await fetch(`${API_BASE}/auth/csrf-token`);
-      const csrfData = await csrfRes.json();
-      const csrfToken = csrfData.token;
+      const csrfToken = await getCsrfToken().catch(() => "");
 
-      const res = await fetch(`${API_BASE}/auth/reset-password`, {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+
+      const res = await fetch(`${getApiBase()}/auth/reset-password`, {
         method: "POST",
-        headers: { 
-          "Content-Type": "application/json",
-          "X-CSRF-Token": csrfToken
-        },
-        credentials: "omit",
+        headers,
+        credentials: "include",
         body: JSON.stringify({ token, password, confirmPassword }),
       });
       const data = await res.json();

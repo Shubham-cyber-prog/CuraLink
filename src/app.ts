@@ -70,6 +70,8 @@ app.use(
           'ws://127.0.0.1:5000',
           'ws://localhost:3000',
           'ws://127.0.0.1:3000',
+          'https://curalink-backend-api.onrender.com',
+          'wss://curalink-backend-api.onrender.com',
           'https://curalink-056t.onrender.com',
           'wss://curalink-056t.onrender.com',
           'https://*.onrender.com',
@@ -97,7 +99,7 @@ app.use(securityHeaders);
 app.use('/uploads', express.static(path.join(process.cwd(), 'public', 'uploads')));
 
 // Strict CORS: only allow origins specified in ALLOWED_ORIGINS (or no-origin for mobile apps)
-const allowedOrigins = env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean);
+const allowedOrigins = env.ALLOWED_ORIGINS.split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean);
 
 app.use(
   cors({

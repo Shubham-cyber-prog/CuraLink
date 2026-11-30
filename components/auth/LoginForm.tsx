@@ -13,9 +13,7 @@ import {
   verifyPlatformBiometric,
   type StoredBiometricCredential,
 } from "@/lib/webauthn";
-import { getApiBase } from "@/lib/api";
-
-const API_BASE = getApiBase();
+import { getApiBase, getCsrfToken } from "@/lib/api";
 
 interface LoginFormProps {
   onSuccess?: (user: Record<string, unknown>, token: string) => void;
@@ -47,15 +45,10 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
 
   const fetchCsrfToken = async (): Promise<string> => {
     try {
-      const csrfRes = await fetch(`${API_BASE}/auth/csrf-token`, { credentials: "include" });
-      if (csrfRes.ok) {
-        const csrfData = await csrfRes.json();
-        return csrfData.token || "";
-      }
+      return await getCsrfToken();
     } catch {
-      // Ignore CSRF prefetch error
+      return "";
     }
-    return "";
   };
 
   const finishLogin = (user: Record<string, unknown>, token: string) => {
@@ -91,11 +84,7 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
     try {
       let csrfToken = "";
       try {
-        const csrfRes = await fetch(`${API_BASE}/auth/csrf-token`);
-        if (csrfRes.ok) {
-          const csrfData = await csrfRes.json();
-          csrfToken = csrfData.token || "";
-        }
+        csrfToken = await getCsrfToken();
       } catch (csrfErr) {
         console.warn("Could not retrieve CSRF token:", csrfErr);
       }
@@ -105,7 +94,7 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
       };
       if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
 
-      const res = await fetch(`${API_BASE}/auth/login`, {
+      const res = await fetch(`${getApiBase()}/auth/login`, {
         method: "POST",
         headers,
         credentials: "include",
@@ -159,7 +148,7 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
 
-      const res = await fetch(`${API_BASE}/auth/2fa/verify-login`, {
+      const res = await fetch(`${getApiBase()}/auth/2fa/verify-login`, {
         method: "POST",
         headers,
         credentials: "include",
@@ -196,7 +185,7 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
 
-      const res = await fetch(`${API_BASE}/auth/biometric/login`, {
+      const res = await fetch(`${getApiBase()}/auth/biometric/login`, {
         method: "POST",
         headers,
         credentials: "include",

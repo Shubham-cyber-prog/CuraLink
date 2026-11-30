@@ -14,8 +14,7 @@ import {
   RefreshCw,
   Loader2,
 } from "lucide-react";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+import { getApiBase } from "@/lib/api";
 
 function VerifyEmailContent() {
   const searchParams = useSearchParams();
@@ -31,7 +30,7 @@ function VerifyEmailContent() {
   const verifyToken = useCallback(async (tokenToVerify: string) => {
     setStatus("verifying");
     try {
-      const res = await fetch(`${API_BASE}/auth/verify-email`, {
+      const res = await fetch(`${getApiBase()}/auth/verify-email`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token: tokenToVerify }),
@@ -77,7 +76,7 @@ function VerifyEmailContent() {
     setResendSuccess(false);
 
     try {
-      const res = await fetch(`${API_BASE}/auth/resend-verification`, {
+      const res = await fetch(`${getApiBase()}/auth/resend-verification`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: resendEmail.trim().toLowerCase() }),

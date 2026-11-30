@@ -4,6 +4,7 @@ import { authController } from '../controllers/auth.controller';
 import { authenticate } from '../middleware/auth.middleware';
 import { authorize } from '../middleware/role.middleware';
 import { authLimiter } from '../middleware/rate-limit.middleware';
+import { getCsrfCookieOptions } from '../middleware/csrf.middleware';
 import { Role } from '../types/role';
 
 const router = Router();
@@ -28,12 +29,7 @@ router.post('/refresh', (req, res, next) => authController.refresh(req, res, nex
 // CSRF Token endpoint
 router.get('/csrf-token', (req, res) => {
   const token = req.cookies?.curalink_csrf || crypto.randomBytes(32).toString('hex');
-  res.cookie('curalink_csrf', token, {
-    httpOnly: false,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    path: '/',
-  });
+  res.cookie('curalink_csrf', token, getCsrfCookieOptions());
   res.status(200).json({ success: true, token });
 });
 

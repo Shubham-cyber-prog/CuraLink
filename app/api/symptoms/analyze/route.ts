@@ -1,6 +1,5 @@
 import { POST as symptomCheckerHandler } from "@/app/api/symptom-checker/route";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+import { getApiBase } from "@/lib/api";
 
 export async function POST(req: Request) {
   try {
@@ -16,7 +15,7 @@ export async function POST(req: Request) {
 
     // 1. If Express backend is running, try querying it first with auth headers preserved
     try {
-      const expressRes = await fetch(`${API_BASE}/symptoms/analyze`, {
+      const expressRes = await fetch(`${getApiBase()}/symptoms/analyze`, {
         method: "POST",
         headers: forwardHeaders,
         body: JSON.stringify(body),

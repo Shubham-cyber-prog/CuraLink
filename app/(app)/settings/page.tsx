@@ -49,8 +49,6 @@ import {
   clearStoredBiometric,
 } from "@/lib/webauthn";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
-
 interface UserProfile {
   id: string;
   name: string;

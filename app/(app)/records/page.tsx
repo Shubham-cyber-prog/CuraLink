@@ -18,15 +18,13 @@ import {
   PrescriptionDocument,
   PrescriptionData,
 } from "@/components/records/PrescriptionDocument";
-import { api } from "@/lib/api";
+import { api, getApiBase } from "@/lib/api";
 import {
   formatDateIST,
   formatDoctorName,
   getDoctorAvatar,
   getDoctorQualification,
 } from "@/lib/clinical-formatters";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
 
 interface Medication {
   name: string;
@@ -189,7 +187,7 @@ export default function MedicalRecordsPage() {
       const headers: Record<string, string> = {};
       if (token) headers["Authorization"] = `Bearer ${token}`;
 
-      const res = await fetch(`${API_BASE}/prescriptions/${rec.id}/download`, {
+      const res = await fetch(`${getApiBase()}/prescriptions/${rec.id}/download`, {
         headers,
         credentials: "include",
       });

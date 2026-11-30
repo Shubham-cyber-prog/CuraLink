@@ -8,9 +8,7 @@ import { PasswordInput } from "./PasswordInput";
 import { PasswordStrength } from "./PasswordStrength";
 import { AuthError } from "./AuthError";
 import { GoogleAuthButton } from "./GoogleAuthButton";
-import { getApiBase } from "@/lib/api";
-
-const API_BASE = getApiBase();
+import { getApiBase, getCsrfToken } from "@/lib/api";
 
 type RoleOption = "PATIENT" | "DOCTOR";
 
@@ -58,16 +56,16 @@ export function SignupForm() {
 
     setIsLoading(true);
     try {
-      const csrfRes = await fetch(`${API_BASE}/auth/csrf-token`);
-      const csrfData = await csrfRes.json();
-      const csrfToken = csrfData.token;
+      const csrfToken = await getCsrfToken();
 
-      const res = await fetch(`${API_BASE}/auth/register`, {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+
+      const res = await fetch(`${getApiBase()}/auth/register`, {
         method: "POST",
-        headers: { 
-          "Content-Type": "application/json",
-          "X-CSRF-Token": csrfToken,
-        },
+        headers,
         credentials: "include",
         body: JSON.stringify({
           name: name.trim(),

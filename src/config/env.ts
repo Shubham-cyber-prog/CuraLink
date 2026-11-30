@@ -55,11 +55,14 @@ const envSchema = z.object({
   DAILY_API_KEY: z.string().optional(),
   DAILY_DOMAIN: z.string().optional(),
 
-  // Payments (Razorpay - optional when using direct UPI/scanner or when payment gateway is disabled)
+  // Payments (HMAC signing secret for UPIPay verification/checkout; Razorpay remains optional)
   RAZORPAY_KEY_ID: optionalNonEmptyString(),
   RAZORPAY_KEY_SECRET: optionalNonEmptyString(),
   RAZORPAY_WEBHOOK_SECRET: optionalNonEmptyString(),
-  PAYMENT_SIGNING_SECRET: optionalNonEmptyString(),
+  PAYMENT_SIGNING_SECRET: optionalNonEmptyString().refine(
+    (val) => !isProd || val === undefined || val.length >= 32,
+    'PAYMENT_SIGNING_SECRET must be at least 32 characters long in production'
+  ),
 
   // UPIPay Zero-Commission Open-Source UPI Gateway
   UPIPAY_VPA: z.string().default('curalink.health@okaxis'),

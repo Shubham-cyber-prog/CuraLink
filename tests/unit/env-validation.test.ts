@@ -83,4 +83,35 @@ describe('Environment Configuration & Validation Tests', () => {
       require('../../src/config/env');
     }).toThrow(/Fatal: Invalid environment configuration/i);
   });
+
+  it('should reject a weak PAYMENT_SIGNING_SECRET shorter than 32 chars in production', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.DATABASE_URL = 'postgresql://test:test@localhost:5432/test';
+    process.env.JWT_SECRET = 'a'.repeat(32);
+    process.env.ENCRYPTION_KEY = 'a'.repeat(64);
+    process.env.PRESCRIPTION_SECRET = 'super-secret-prescription-key-2026';
+    process.env.PAYMENT_SIGNING_SECRET = 'too-short-secret';
+    delete process.env.RAZORPAY_KEY_ID;
+    delete process.env.RAZORPAY_KEY_SECRET;
+
+    expect(() => {
+      require('../../src/config/env');
+    }).toThrow(/Fatal: Invalid environment configuration/i);
+  });
+
+  it('should accept a strong PAYMENT_SIGNING_SECRET (32+ chars) in production without Razorpay keys', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.DATABASE_URL = 'postgresql://test:test@localhost:5432/test';
+    process.env.JWT_SECRET = 'a'.repeat(32);
+    process.env.ENCRYPTION_KEY = 'a'.repeat(64);
+    process.env.PRESCRIPTION_SECRET = 'super-secret-prescription-key-2026';
+    process.env.PAYMENT_SIGNING_SECRET = 'b'.repeat(32);
+    delete process.env.RAZORPAY_KEY_ID;
+    delete process.env.RAZORPAY_KEY_SECRET;
+
+    const { env, isRazorpayConfigured, getPaymentSigningSecret } = require('../../src/config/env');
+    expect(env.PAYMENT_SIGNING_SECRET).toBe('b'.repeat(32));
+    expect(isRazorpayConfigured()).toBe(false);
+    expect(getPaymentSigningSecret()).toBe('b'.repeat(32));
+  });
 });

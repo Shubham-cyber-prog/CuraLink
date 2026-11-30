@@ -1,7 +1,6 @@
 import React from 'react';
 import { Pressable, Text, ActivityIndicator, View } from 'react-native';
 import type { PressableProps } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { LucideIcon } from 'lucide-react-native';
 import { useTheme } from '../lib/theme-context';
 
@@ -24,22 +23,15 @@ export function Button({
   iconPosition = 'left',
   className = '',
   disabled,
-  onPressIn,
-  onPressOut,
+  style,
   ...props
 }: ButtonProps) {
   const { isDark } = useTheme();
-  const scale = useSharedValue(1);
-
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
-  }));
-
   const isPrimary = variant === 'primary';
   const isDanger = variant === 'danger';
 
   const sizeStyles = {
-    sm: 'px-4 py-2.5',
+    sm: 'px-4 py-3',
     md: 'px-5 py-3.5',
     lg: 'px-6 py-4',
   };
@@ -47,7 +39,7 @@ export function Button({
   const variantStyles = {
     primary: 'bg-[#006D77]',
     secondary: isDark ? 'bg-[#112942] border border-[#1B3650]' : 'bg-[#EAF4F5] border border-[#C7E3E5]',
-    outline: isDark ? 'bg-transparent border border-[#83C5BE]/60' : 'bg-transparent border border-[#006D77]',
+    outline: isDark ? 'bg-transparent border border-[#83C5BE]/70' : 'bg-transparent border border-[#006D77]',
     ghost: 'bg-transparent',
     danger: 'bg-rose-600',
   };
@@ -66,38 +58,34 @@ export function Button({
     lg: 'text-base',
   };
 
-  const iconSize = size === 'sm' ? 15 : 18;
+  const iconSize = size === 'sm' ? 16 : 18;
   const iconColor = isPrimary || isDanger ? '#FFFFFF' : isDark ? '#83C5BE' : '#006D77';
+  const isDisabled = Boolean(disabled || isLoading);
 
   return (
-    <Animated.View style={animatedStyle}>
-      <Pressable
-        onPressIn={(e) => {
-          scale.value = withSpring(0.96, { damping: 18, stiffness: 280 });
-          onPressIn?.(e);
-        }}
-        onPressOut={(e) => {
-          scale.value = withSpring(1, { damping: 18, stiffness: 280 });
-          onPressOut?.(e);
-        }}
-        disabled={disabled || isLoading}
-        className={`flex-row items-center justify-center rounded-full ${sizeStyles[size]} ${variantStyles[variant]} ${
-          disabled || isLoading ? 'opacity-50' : 'opacity-100'
-        } ${className}`}
-        {...props}
-      >
-        {isLoading ? (
-          <ActivityIndicator color={isPrimary || isDanger ? '#FFFFFF' : '#006D77'} size="small" />
-        ) : (
-          <View className="flex-row items-center gap-2">
-            {Icon && iconPosition === 'left' && <Icon size={iconSize} color={iconColor} />}
-            <Text className={`font-inter-semibold ${textSizeStyle[size]}`} style={{ color: textColor[variant] }}>
-              {title}
-            </Text>
-            {Icon && iconPosition === 'right' && <Icon size={iconSize} color={iconColor} />}
-          </View>
-        )}
-      </Pressable>
-    </Animated.View>
+    <Pressable
+      disabled={isDisabled}
+      className={`flex-row items-center justify-center rounded-2xl ${sizeStyles[size]} ${variantStyles[variant]} ${className}`}
+      style={(state) => [
+        { opacity: isDisabled ? 0.5 : state.pressed ? 0.86 : 1 },
+        typeof style === 'function' ? style(state) : style,
+      ]}
+      {...props}
+    >
+      {isLoading ? (
+        <ActivityIndicator color={isPrimary || isDanger ? '#FFFFFF' : '#006D77'} size="small" />
+      ) : (
+        <View className="flex-row items-center justify-center gap-2">
+          {Icon && iconPosition === 'left' && <Icon size={iconSize} color={iconColor} />}
+          <Text
+            className={`font-inter-bold ${textSizeStyle[size]}`}
+            style={{ color: textColor[variant] }}
+          >
+            {title}
+          </Text>
+          {Icon && iconPosition === 'right' && <Icon size={iconSize} color={iconColor} />}
+        </View>
+      )}
+    </Pressable>
   );
 }

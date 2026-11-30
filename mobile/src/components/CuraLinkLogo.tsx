@@ -58,7 +58,7 @@ export function CuraLinkLogo({
           </Text>
         </View>
         {showSubtitle ? (
-          <Text className="font-inter-medium text-[10px] uppercase tracking-wider text-slate-400 dark:text-slate-400 -mt-0.5">
+          <Text className="font-inter-medium text-[10px] uppercase tracking-wider text-slate-400 dark:text-slate-400 mt-0.5">
             {subtitle}
           </Text>
         ) : null}

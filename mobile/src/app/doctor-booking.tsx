@@ -98,6 +98,17 @@ const POPULAR_BANKS = [
 
 type PaymentMethod = 'UPI' | 'CARD' | 'NETBANKING';
 
+const IST_ISO_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function formatIstIsoDate(date: Date): string {
+  return IST_ISO_FORMATTER.format(date);
+}
+
 export default function DoctorBookingScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{
@@ -143,28 +154,38 @@ export default function DoctorBookingScreen() {
   const [selectedBank, setSelectedBank] = useState('HDFC Bank');
 
   const [isBooking, setIsBooking] = useState(false);
+  const [bookingError, setBookingError] = useState<string | null>(null);
   const [receiptData, setReceiptData] = useState<any | null>(null);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [doctorList, setDoctorList] = useState<BookingDoctor[]>([]);
   const [doctorSearch, setDoctorSearch] = useState('');
   const [loadingDoctors, setLoadingDoctors] = useState(false);
+  const autoCheckedDoctorRef = React.useRef<string | null>(null);
 
-  // Generate 7 days starting from today in IST
+  // Generate 7 days starting from today strictly in Asia/Kolkata (IST)
   const upcomingDates = useMemo(() => {
     const days: Array<{ iso: string; dayLabel: string; numLabel: string; fullLabel: string; isToday: boolean }> = [];
-    const now = new Date();
-    const utc = now.getTime() + now.getTimezoneOffset() * 60000;
-    const istNow = new Date(utc + 5.5 * 3600000);
+    const baseMs = Date.now();
 
     for (let i = 0; i < 7; i++) {
-      const d = new Date(istNow);
-      d.setDate(d.getDate() + i);
-      const iso = d.toISOString().split('T')[0];
+      const d = new Date(baseMs + i * 86400000);
+      const iso = formatIstIsoDate(d);
       days.push({
         iso,
-        dayLabel: i === 0 ? 'Today' : i === 1 ? 'Tmrw' : d.toLocaleDateString('en-IN', { weekday: 'short' }),
-        numLabel: d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
-        fullLabel: d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }),
+        dayLabel:
+          i === 0
+            ? 'Today'
+            : i === 1
+            ? 'Tmrw'
+            : d.toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'Asia/Kolkata' }),
+        numLabel: d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }),
+        fullLabel: d.toLocaleDateString('en-IN', {
+          weekday: 'short',
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+          timeZone: 'Asia/Kolkata',
+        }),
         isToday: i === 0,
       });
     }
@@ -249,6 +270,7 @@ export default function DoctorBookingScreen() {
     if (!docId || !dateIso) return;
 
     setLoadingSlots(true);
+    setBookingError(null);
     try {
       const res = await api.get<DayAvailability>(
         `/doctors/${docId}/availability?date=${encodeURIComponent(dateIso)}&timezone=Asia/Kolkata`
@@ -256,6 +278,30 @@ export default function DoctorBookingScreen() {
       if (res?.success && res.data) {
         const d = res.data;
         const slots = Array.isArray(d.slots) ? d.slots : [];
+
+        // If Today has zero remaining open slots (e.g. evening), automatically jump to first open upcoming date
+        if (
+          selectedDateIdx === 0 &&
+          slots.length === 0 &&
+          !d.vacationMode &&
+          autoCheckedDoctorRef.current !== docId
+        ) {
+          autoCheckedDoctorRef.current = docId;
+          for (let idx = 1; idx < Math.min(4, upcomingDates.length); idx++) {
+            const nextIso = upcomingDates[idx]?.iso;
+            if (!nextIso) continue;
+            const probe = await api
+              .get<DayAvailability>(
+                `/doctors/${docId}/availability?date=${encodeURIComponent(nextIso)}&timezone=Asia/Kolkata`
+              )
+              .catch(() => null);
+            if (probe?.success && Array.isArray(probe.data?.slots) && probe.data.slots.length > 0) {
+              setSelectedDateIdx(idx);
+              return;
+            }
+          }
+        }
+
         setDayAvailability({
           slots,
           allSlots: Array.isArray(d.allSlots) ? d.allSlots : slots,
@@ -285,7 +331,7 @@ export default function DoctorBookingScreen() {
       throw new Error('Please choose an available consultation date and time slot.');
     }
 
-    const chosenDate = upcomingDates[selectedDateIdx]?.iso || new Date().toISOString().split('T')[0];
+    const chosenDate = upcomingDates[selectedDateIdx]?.iso || formatIstIsoDate(new Date());
     const currentKey = `${selectedDoctor.id}|${chosenDate}|${selectedTime}|${consultationMode}`;
 
     if (pendingAppt && pendingAppt.key === currentKey) {
@@ -297,6 +343,7 @@ export default function DoctorBookingScreen() {
         doctorId: selectedDoctor.id,
         date: chosenDate,
         time: selectedTime,
+        timezone: 'Asia/Kolkata',
         note: patientNote.trim() || undefined,
         type: consultationMode === 'VIDEO' ? 'VIDEO' : 'IN_PERSON',
       });
@@ -308,7 +355,6 @@ export default function DoctorBookingScreen() {
       setPendingAppt({ id: appointmentId, key: currentKey });
       return appointmentId;
     } catch (err: any) {
-      // Handle 409 / duplicate collision gracefully: reuse existing PENDING unpaid slot if same patient/time
       const msg = String(err?.message || '');
       if (msg.toLowerCase().includes('already') || msg.toLowerCase().includes('scheduled')) {
         const myAppts = await api.get<any[]>('/appointments/my-appointments').catch(() => null);
@@ -327,6 +373,8 @@ export default function DoctorBookingScreen() {
             return match.id;
           }
         }
+        // Slot may have just been taken — refresh slots so next free slot is ready
+        loadDateAvailability();
       }
       throw err;
     }
@@ -334,6 +382,7 @@ export default function DoctorBookingScreen() {
 
   // Load Dynamic UPI QR or Doctor's Uploaded Scanner QR
   const handleLoadUpiQr = async () => {
+    setBookingError(null);
     setLoadingQr(true);
     try {
       const apptId = await ensureAppointmentCreated();
@@ -345,7 +394,9 @@ export default function DoctorBookingScreen() {
       }
       setQrDetails(res.data);
     } catch (err: any) {
-      Alert.alert('QR Payment Error', err?.message || 'Unable to generate payment QR.');
+      const errMsg = err?.message || 'Unable to generate payment QR.';
+      setBookingError(errMsg);
+      Alert.alert('QR Payment Notice', errMsg);
     } finally {
       setLoadingQr(false);
     }
@@ -360,40 +411,31 @@ export default function DoctorBookingScreen() {
       } else {
         Alert.alert(
           `${appLabel} Not Installed`,
-          `Scan the QR code directly or use any installed UPI app on your phone to pay.`
+          'Scan the QR code directly or use any installed UPI app on your phone to pay.'
         );
       }
     } catch {
-      Alert.alert('UPI Launch', 'Please scan the QR image or enter your UTR reference after paying.');
+      Alert.alert('UPI Launch', 'Please scan the QR image or tap Confirm Payment below.');
     }
   };
 
   const handleBookAndPay = async () => {
+    setBookingError(null);
     if (!selectedDoctor || !selectedTime) {
-      Alert.alert('Select a Slot', 'Please choose an available appointment date and time slot.');
+      const msg = 'Please choose an available appointment date and time slot.';
+      setBookingError(msg);
+      Alert.alert('Select a Slot', msg);
       return;
     }
 
-    const chosenDate = upcomingDates[selectedDateIdx]?.iso || new Date().toISOString().split('T')[0];
-
-    if (paymentMethod === 'UPI') {
-      if (!qrDetails) {
-        await handleLoadUpiQr();
-        return;
-      }
-      if (!utrRef.trim() && !upiId.trim()) {
-        Alert.alert(
-          'Enter UPI Transaction Reference',
-          'After scanning the QR or paying via UPI app, enter the 12-digit UTR / Reference number (or your paying UPI ID) to confirm.'
-        );
-        return;
-      }
-    }
+    const chosenDate = upcomingDates[selectedDateIdx]?.iso || formatIstIsoDate(new Date());
 
     if (paymentMethod === 'CARD') {
       const cleanCard = cardNumber.replace(/\D/g, '');
       if (cleanCard.length < 12 || !cardHolder.trim() || !/^\d{2}\/\d{2}$/.test(cardExpiry) || cardCvv.length < 3) {
-        Alert.alert('Invalid Card Details', 'Please verify your card number, holder name, MM/YY expiry, and CVV.');
+        const msg = 'Please verify your 16-digit card number, cardholder name, MM/YY expiry, and CVV.';
+        setBookingError(msg);
+        Alert.alert('Invalid Card Details', msg);
         return;
       }
     }
@@ -455,10 +497,9 @@ export default function DoctorBookingScreen() {
 
       setShowConfirmModal(true);
     } catch (err: any) {
-      Alert.alert(
-        'Booking / Payment Notice',
-        err?.message || 'Could not complete checkout. Please check slot availability or retry.'
-      );
+      const errMsg = err?.message || 'Could not complete checkout. Please check slot availability or retry.';
+      setBookingError(errMsg);
+      Alert.alert('Booking / Payment Notice', errMsg);
     } finally {
       setIsBooking(false);
     }
@@ -758,7 +799,7 @@ export default function DoctorBookingScreen() {
 
                     <View className="items-center bg-white p-3 rounded-2xl border border-slate-200">
                       <Image
-                        source={{ uri: qrDetails.qrImage }}
+                        source={{ uri: qrDetails.uploadedQrImage || qrDetails.qrImage }}
                         className="w-48 h-48"
                         resizeMode="contain"
                       />
@@ -795,13 +836,14 @@ export default function DoctorBookingScreen() {
                       </View>
                     )}
 
-                    <View className="space-y-2 pt-1">
+                    <View className="gap-2.5 pt-1">
                       <TextInput
                         value={utrRef}
                         onChangeText={setUtrRef}
-                        placeholder="Enter 12-digit UTR / UPI Transaction Ref No."
+                        placeholder="12-digit UTR / Transaction Ref (optional)"
                         placeholderTextColor="#94A3B8"
-                        className="rounded-xl border border-[#DCE5E9] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#071320] px-3 py-2.5 font-inter text-xs text-[#0B1F33] dark:text-white"
+                        style={{ minHeight: 46, paddingVertical: 8 }}
+                        className="rounded-xl border border-[#DCE5E9] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#071320] px-3.5 font-inter text-xs text-[#0B1F33] dark:text-white"
                       />
                       <TextInput
                         value={upiId}
@@ -809,7 +851,8 @@ export default function DoctorBookingScreen() {
                         placeholder="Your paying UPI ID (optional, e.g. name@okaxis)"
                         placeholderTextColor="#94A3B8"
                         autoCapitalize="none"
-                        className="rounded-xl border border-[#DCE5E9] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#071320] px-3 py-2.5 font-inter text-xs text-[#0B1F33] dark:text-white"
+                        style={{ minHeight: 46, paddingVertical: 8 }}
+                        className="rounded-xl border border-[#DCE5E9] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#071320] px-3.5 font-inter text-xs text-[#0B1F33] dark:text-white"
                       />
                     </View>
                   </View>
@@ -919,15 +962,40 @@ export default function DoctorBookingScreen() {
             </Card>
           </MotionView>
 
+          {bookingError ? (
+            <View className="rounded-2xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 p-3.5 flex-row items-start gap-2.5">
+              <AlertCircle size={17} color="#E11D48" style={{ marginTop: 1 }} />
+              <View className="flex-1">
+                <Text className="font-inter-semibold text-xs leading-4 text-rose-700 dark:text-rose-300">
+                  {bookingError}
+                </Text>
+                <View className="mt-2 flex-row flex-wrap gap-2">
+                  <TouchableOpacity
+                    onPress={loadDateAvailability}
+                    className="rounded-lg bg-rose-600 px-3 py-1.5"
+                  >
+                    <Text className="font-inter-bold text-[11px] text-white">Refresh Slots</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => router.push('/(tabs)/appointments')}
+                    className="rounded-lg bg-white dark:bg-[#0B1F33] border border-rose-200 dark:border-rose-800 px-3 py-1.5"
+                  >
+                    <Text className="font-inter-bold text-[11px] text-rose-700 dark:text-rose-300">
+                      View My Visits
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+          ) : null}
+
           <Button
             title={
               isBooking
-                ? 'Verifying & Confirming...'
-                : paymentMethod === 'UPI' && !qrDetails
-                ? `Generate QR & Pay ₹${selectedDoctor.fee}`
-                : paymentMethod === 'UPI'
-                ? `Verify UTR & Confirm Booking (₹${selectedDoctor.fee})`
-                : `Pay ₹${selectedDoctor.fee} & Confirm`
+                ? 'Confirming Booking...'
+                : paymentMethod === 'UPI' && qrDetails
+                ? `Verify & Confirm Booking (₹${selectedDoctor.fee})`
+                : `Pay ₹${selectedDoctor.fee} & Confirm Booking`
             }
             onPress={handleBookAndPay}
             disabled={!selectedTime || isBooking || loadingQr}
@@ -936,7 +1004,7 @@ export default function DoctorBookingScreen() {
         </ScrollView>
 
         {/* Clinical Confirmation Invoice Receipt Modal */}
-        <Modal visible={showConfirmModal} animationType="slide" transparent>
+        <Modal visible={showConfirmModal} animationType="none" transparent>
           <View className="flex-1 bg-black/70 justify-end">
             <View
               style={{ paddingBottom: Math.max(insets.bottom, 24) }}

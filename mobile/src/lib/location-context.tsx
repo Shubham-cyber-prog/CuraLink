@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { requireOptionalNativeModule } from 'expo';
 
@@ -10,6 +11,7 @@ export interface UserLocation {
   fullAddress: string;  // e.g. "Sector 14, Gurugram, Haryana 122001"
   latitude?: number;
   longitude?: number;
+  accuracyMeters?: number;
   isAllIndia?: boolean;
   source?: 'gps' | 'search' | 'city' | 'network';
 }
@@ -17,6 +19,7 @@ export interface UserLocation {
 interface LocationContextValue {
   location: UserLocation;
   recentLocations: UserLocation[];
+  approxCitySuggestion: UserLocation | null;
   isDetecting: boolean;
   locationError: string | null;
   setLocation: (loc: UserLocation) => Promise<void>;
@@ -63,12 +66,16 @@ function getSafeLocationModule(): ExpoLocationModule | null {
   }
 }
 
-async function reverseGeocodeViaNominatim(lat: number, lon: number): Promise<UserLocation | null> {
+async function reverseGeocodeViaNominatim(
+  lat: number,
+  lon: number,
+  accuracyMeters?: number
+): Promise<UserLocation | null> {
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4000);
+    const timeout = setTimeout(() => controller.abort(), 5000);
     const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=16&addressdetails=1`,
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=18&addressdetails=1`,
       {
         headers: {
           'Accept-Language': 'en',
@@ -85,6 +92,7 @@ async function reverseGeocodeViaNominatim(lat: number, lon: number): Promise<Use
     const city =
       addr.city ||
       addr.town ||
+      addr.municipality ||
       addr.city_district ||
       addr.state_district ||
       addr.county ||
@@ -94,10 +102,11 @@ async function reverseGeocodeViaNominatim(lat: number, lon: number): Promise<Use
     const area =
       addr.neighbourhood ||
       addr.suburb ||
-      addr.residential ||
-      addr.road ||
       addr.quarter ||
+      addr.residential ||
+      addr.hamlet ||
       addr.village ||
+      addr.road ||
       city;
 
     const state = addr.state || 'India';
@@ -112,12 +121,32 @@ async function reverseGeocodeViaNominatim(lat: number, lon: number): Promise<Use
       fullAddress: parts.join(', ') || `${city}, ${state}`,
       latitude: lat,
       longitude: lon,
+      accuracyMeters,
       isAllIndia: false,
       source: 'gps',
     };
   } catch {
     return null;
   }
+}
+
+async function getBrowserHighAccuracyGps(): Promise<{ lat: number; lon: number; acc?: number } | null> {
+  if (Platform.OS !== 'web' || typeof navigator === 'undefined' || !navigator.geolocation) {
+    return null;
+  }
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+          acc: pos.coords.accuracy ?? undefined,
+        });
+      },
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  });
 }
 
 async function detectLocationViaNetwork(): Promise<UserLocation | null> {
@@ -159,6 +188,7 @@ export function useLocation(): LocationContextValue {
 export function LocationProvider({ children }: { children: React.ReactNode }) {
   const [location, setLocationState] = useState<UserLocation>(DEFAULT_LOCATION);
   const [recentLocations, setRecentLocations] = useState<UserLocation[]>([]);
+  const [approxCitySuggestion, setApproxCitySuggestion] = useState<UserLocation | null>(null);
   const [isDetecting, setIsDetecting] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
 
@@ -211,8 +241,13 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
   const detectCurrentLocation = useCallback(async (): Promise<UserLocation | null> => {
     setIsDetecting(true);
     setLocationError(null);
+    setApproxCitySuggestion(null);
 
     try {
+      let latitude: number | null = null;
+      let longitude: number | null = null;
+      let accuracyMeters: number | undefined;
+
       const ExpoLoc = getSafeLocationModule();
 
       if (ExpoLoc) {
@@ -225,8 +260,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (!servicesEnabled) {
-          setLocationError('Device GPS is turned off. Please enable Location in your phone quick settings.');
-          setIsDetecting(false);
+          setLocationError('Device GPS is turned off. Please turn on High Accuracy Location in phone settings.');
           return null;
         }
 
@@ -238,41 +272,89 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (status !== 'granted') {
-          setLocationError('Location permission was denied. Please select your city or area below.');
-          setIsDetecting(false);
+          setLocationError('Location permission was denied. Please grant location access or search your area below.');
           return null;
         }
 
-        // 3. Obtain Coordinates
-        let latitude: number | null = null;
-        let longitude: number | null = null;
+        // 3. Request HIGH-ACCURACY live GPS position first (never blindly accept stale 2-min cell cache)
+        const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T | null> =>
+          Promise.race([
+            promise,
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
+          ]);
 
         try {
-          const lastKnown = await ExpoLoc.getLastKnownPositionAsync({ maxAge: 120000 });
-          if (lastKnown?.coords) {
-            latitude = lastKnown.coords.latitude;
-            longitude = lastKnown.coords.longitude;
+          const bestPos = await withTimeout(
+            ExpoLoc.getCurrentPositionAsync({
+              accuracy: ExpoLoc.Accuracy.BestForNavigation ?? ExpoLoc.Accuracy.High,
+            }),
+            11000
+          );
+          if (bestPos?.coords) {
+            latitude = bestPos.coords.latitude;
+            longitude = bestPos.coords.longitude;
+            accuracyMeters = bestPos.coords.accuracy ?? undefined;
           }
         } catch {
-          // Continue to live position
+          // Retry with Balanced GPS below
         }
 
         if (latitude === null || longitude === null) {
-          const livePos = await ExpoLoc.getCurrentPositionAsync({
-            accuracy: ExpoLoc.Accuracy.Balanced,
-          });
-          latitude = livePos.coords.latitude;
-          longitude = livePos.coords.longitude;
+          try {
+            const balancedPos = await withTimeout(
+              ExpoLoc.getCurrentPositionAsync({
+                accuracy: ExpoLoc.Accuracy.High,
+              }),
+              8000
+            );
+            if (balancedPos?.coords) {
+              latitude = balancedPos.coords.latitude;
+              longitude = balancedPos.coords.longitude;
+              accuracyMeters = balancedPos.coords.accuracy ?? undefined;
+            }
+          } catch {
+            // Fall through to recent fix
+          }
         }
 
-        if (latitude !== null && longitude !== null) {
-          // 4. Native OS Reverse Geocoding
+        // Fallback to recent fix (< 60s) only if live GPS timed out
+        if (latitude === null || longitude === null) {
+          try {
+            const lastKnown = await ExpoLoc.getLastKnownPositionAsync({ maxAge: 60000 });
+            if (lastKnown?.coords) {
+              latitude = lastKnown.coords.latitude;
+              longitude = lastKnown.coords.longitude;
+              accuracyMeters = lastKnown.coords.accuracy ?? undefined;
+            }
+          } catch {
+            // Ignore
+          }
+        }
+      } else if (Platform.OS === 'web') {
+        const webGps = await getBrowserHighAccuracyGps();
+        if (webGps) {
+          latitude = webGps.lat;
+          longitude = webGps.lon;
+          accuracyMeters = webGps.acc;
+        }
+      }
+
+      if (latitude !== null && longitude !== null) {
+        // 4. Prefer Nominatim high-precision reverse geocoding (zoom=18) for Indian Sectors/Localities + Pincode
+        const nominatimResult = await reverseGeocodeViaNominatim(latitude, longitude, accuracyMeters);
+        if (nominatimResult) {
+          await persistLocation(nominatimResult);
+          return nominatimResult;
+        }
+
+        // 5. Fallback to Native OS Reverse Geocoding if Nominatim is unreachable
+        if (ExpoLoc) {
           try {
             const nativePlaces = await ExpoLoc.reverseGeocodeAsync({ latitude, longitude });
             if (nativePlaces && nativePlaces.length > 0) {
               const p = nativePlaces[0];
               const city = p.city || p.subregion || p.region || 'India';
-              const area = p.district || p.name || p.street || city;
+              const area = p.district || p.street || p.subregion || city;
               const state = p.region || 'India';
               const pincode = p.postalCode || undefined;
               const parts = [area !== city ? area : null, city, state, pincode].filter(Boolean);
@@ -285,6 +367,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
                 fullAddress: parts.join(', ') || `${city}, ${state}`,
                 latitude,
                 longitude,
+                accuracyMeters,
                 isAllIndia: false,
                 source: 'gps',
               };
@@ -292,50 +375,44 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
               return detected;
             }
           } catch {
-            // Fall through to Nominatim
+            // Fall through to coordinates
           }
-
-          // 5. Nominatim OSM Fallback
-          const nominatimResult = await reverseGeocodeViaNominatim(latitude, longitude);
-          if (nominatimResult) {
-            await persistLocation(nominatimResult);
-            return nominatimResult;
-          }
-
-          const coordLocation: UserLocation = {
-            area: 'Current Location',
-            city: 'Local Area',
-            state: 'India',
-            fullAddress: `GPS: ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`,
-            latitude,
-            longitude,
-            isAllIndia: false,
-            source: 'gps',
-          };
-          await persistLocation(coordLocation);
-          return coordLocation;
         }
+
+        const coordLocation: UserLocation = {
+          area: 'Exact GPS Pin',
+          city: `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`,
+          state: 'India',
+          fullAddress: `GPS Coordinates: ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`,
+          latitude,
+          longitude,
+          accuracyMeters,
+          isAllIndia: false,
+          source: 'gps',
+        };
+        await persistLocation(coordLocation);
+        return coordLocation;
       }
 
-      // If ExpoLocation native module is not linked in this build or failed, use Network IP Geolocation
+      // IMPORTANT: Never overwrite the user's actual location with imprecise telecom ISP IP city!
+      // Surface an optional suggestion in the picker modal instead.
       const networkResult = await detectLocationViaNetwork();
       if (networkResult) {
-        await persistLocation(networkResult);
-        return networkResult;
+        setApproxCitySuggestion(networkResult);
       }
 
-      setLocationError('Could not detect location automatically. Please search your area or select a city below.');
+      setLocationError(
+        'Live GPS signal unavailable indoors or timed out. Search your sector/pincode below for exact clinics.'
+      );
       return null;
     } catch (err: unknown) {
-      // Final Network Fallback
       const networkResult = await detectLocationViaNetwork();
       if (networkResult) {
-        await persistLocation(networkResult);
-        return networkResult;
+        setApproxCitySuggestion(networkResult);
       }
 
-      const msg = err instanceof Error ? err.message : 'Unable to acquire location.';
-      setLocationError(`${msg} Please select your city or area below.`);
+      const msg = err instanceof Error ? err.message : 'Unable to acquire live GPS location.';
+      setLocationError(`${msg} Please search your sector or pincode below.`);
       return null;
     } finally {
       setIsDetecting(false);
@@ -409,6 +486,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       value={{
         location,
         recentLocations,
+        approxCitySuggestion,
         isDetecting,
         locationError,
         setLocation: persistLocation,

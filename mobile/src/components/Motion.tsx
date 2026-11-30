@@ -46,8 +46,8 @@ export function MotionView({
     direction === 'fade'
       ? FadeIn.delay(delay).duration(320)
       : direction === 'up'
-      ? FadeInUp.delay(delay).springify().damping(18).stiffness(190)
-      : FadeInDown.delay(delay).springify().damping(18).stiffness(190);
+        ? FadeInUp.delay(delay).springify().damping(18).stiffness(190)
+        : FadeInDown.delay(delay).springify().damping(18).stiffness(190);
 
   return (
     <Animated.View

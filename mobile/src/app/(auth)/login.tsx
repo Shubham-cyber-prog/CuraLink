@@ -115,57 +115,63 @@ export default function LoginScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: isDark ? '#06101B' : '#F6F8F9' }}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={{ flex: 1 }}
+      >
         <ScrollView
           contentContainerStyle={{
+            flexGrow: 1,
             paddingHorizontal: 20,
-            paddingTop: Math.max(insets.top + 8, 16),
-            paddingBottom: Math.max(insets.bottom + 24, 40),
+            paddingTop: Math.max(insets.top + 12, 20),
+            paddingBottom: Math.max(insets.bottom + 28, 40),
           }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Top Bar with Back Button & Logo */}
-          <View className="flex-row items-center justify-between mb-4">
-            <TouchableOpacity
-              onPress={() => {
-                if (router.canGoBack()) {
-                  router.back();
-                } else {
-                  router.replace('/');
-                }
-              }}
-              activeOpacity={0.7}
-              className="h-10 w-10 items-center justify-center rounded-2xl bg-white dark:bg-[#0B1F33] border border-[#E6ECEF] dark:border-[#1B3650]"
-            >
-              <ArrowLeft size={18} color={isDark ? '#FFFFFF' : '#0B1F33'} />
-            </TouchableOpacity>
+          {/* Top Bar with Back Button, Logo & SSL Pill */}
+          <View className="flex-row items-center justify-between gap-2 mb-5">
+            <View className="flex-row items-center gap-2.5 flex-shrink">
+              <TouchableOpacity
+                onPress={() => {
+                  if (router.canGoBack()) {
+                    router.back();
+                  } else {
+                    router.replace('/');
+                  }
+                }}
+                activeOpacity={0.7}
+                className="h-10 w-10 items-center justify-center rounded-2xl bg-white dark:bg-[#0B1F33] border border-[#E6ECEF] dark:border-[#1B3650] shrink-0"
+              >
+                <ArrowLeft size={18} color={isDark ? '#FFFFFF' : '#0B1F33'} />
+              </TouchableOpacity>
 
-            <CuraLinkLogo size="sm" />
+              <CuraLinkLogo size="sm" />
+            </View>
 
             {/* Security Pill Badge */}
-            <View className="flex-row items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EAF4F5] dark:bg-[#112942] border border-[#006D77]/20 dark:border-[#83C5BE]/30">
+            <View className="flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#EAF4F5] dark:bg-[#112942] border border-[#006D77]/20 dark:border-[#83C5BE]/30 shrink-0">
               <View className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              <Text className="font-inter-semibold text-[10px] text-[#006D77] dark:text-[#83C5BE]">
+              <Text className="font-inter-semibold text-[11px] text-[#006D77] dark:text-[#83C5BE]">
                 256-Bit SSL
               </Text>
             </View>
           </View>
 
           {/* Segmented Tab Switcher (Sign In / Register) */}
-          <MotionView delay={30}>
-            <View className="mb-4 flex-row p-1 rounded-2xl bg-[#EAF0F3] dark:bg-[#0B1F33] border border-[#DDE5E9] dark:border-[#1B3650]">
-              <View className="flex-1 rounded-xl bg-white dark:bg-[#112942] py-2 items-center justify-center shadow-xs">
-                <Text className="font-inter-bold text-xs text-[#006D77] dark:text-[#83C5BE]">
+          <MotionView>
+            <View className="mb-5 flex-row p-1.5 rounded-2xl bg-[#EAF0F3] dark:bg-[#0B1F33] border border-[#DDE5E9] dark:border-[#1B3650]">
+              <View className="flex-1 rounded-xl bg-white dark:bg-[#112942] py-2.5 items-center justify-center">
+                <Text className="font-inter-bold text-[13px] text-[#006D77] dark:text-[#83C5BE]">
                   Sign In
                 </Text>
               </View>
               <TouchableOpacity
                 onPress={() => router.replace('/(auth)/register')}
                 activeOpacity={0.7}
-                className="flex-1 rounded-xl py-2 items-center justify-center"
+                className="flex-1 rounded-xl py-2.5 items-center justify-center"
               >
-                <Text className="font-inter-semibold text-xs text-slate-500 dark:text-slate-400">
+                <Text className="font-inter-semibold text-[13px] text-slate-500 dark:text-slate-400">
                   Create Account
                 </Text>
               </TouchableOpacity>
@@ -228,17 +234,17 @@ export default function LoginScreen() {
                 </View>
               ) : (
                 <>
-                  <View className="mb-4">
-                    <View className="flex-row items-center gap-1.5 mb-1">
+                  <View className="mb-5">
+                    <View className="flex-row items-center gap-1.5 mb-1.5">
                       <Sparkles size={14} color={isDark ? '#83C5BE' : '#006D77'} />
                       <Text className="font-inter-semibold text-[11px] uppercase tracking-wider text-[#006D77] dark:text-[#83C5BE]">
                         Welcome Back
                       </Text>
                     </View>
-                    <Text className="font-inter-bold text-2xl text-[#0B1F33] dark:text-white">
+                    <Text className="font-inter-bold text-2xl leading-8 text-[#0B1F33] dark:text-white">
                       Sign in to CuraLink
                     </Text>
-                    <Text className="mt-1 font-inter text-xs text-slate-500 dark:text-slate-400">
+                    <Text className="mt-1.5 font-inter text-[13px] leading-5 text-slate-500 dark:text-slate-400">
                       Access your consultations, medical records & digital vault
                     </Text>
                   </View>
@@ -289,9 +295,12 @@ export default function LoginScreen() {
                       error={fieldErrors.password}
                       leftIcon={<Lock size={16} color={isDark ? '#83C5BE' : '#006D77'} />}
                     />
-                    <View className="-mt-1 mb-3.5 flex-row justify-end">
-                      <Pressable onPress={() => router.push('/(auth)/forgot-password')}>
-                        <Text className="font-inter-semibold text-xs text-[#006D77] dark:text-[#83C5BE]">
+                    <View className="mt-1 mb-4 flex-row justify-end">
+                      <Pressable
+                        onPress={() => router.push('/(auth)/forgot-password')}
+                        className="py-1 px-1"
+                      >
+                        <Text className="font-inter-semibold text-[13px] text-[#006D77] dark:text-[#83C5BE]">
                           Forgot password?
                         </Text>
                       </Pressable>

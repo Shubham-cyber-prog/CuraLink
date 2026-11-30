@@ -43,40 +43,43 @@ export default function OnboardingScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Real Logo Brand Header */}
-        <MotionView delay={30} className="items-center">
+        <View className="items-center pt-2">
           <View className="mb-4">
             <CuraLinkLogo size="lg" showSubtitle subtitle="India's #1 Rated Telehealth Platform" />
           </View>
 
-          <Text className="mt-2 max-w-[310px] text-center font-inter text-sm leading-relaxed text-slate-500 dark:text-slate-400">
+          <Text className="mt-2 max-w-[320px] text-center font-inter text-sm leading-5 text-slate-500 dark:text-slate-400">
             India's most trusted healthcare ecosystem — instant video consults, verified clinic visits, and digital medical records.
           </Text>
-        </MotionView>
+        </View>
 
         {/* Feature Cards */}
-        <View className="my-8 space-y-3.5">
-          {HIGHLIGHTS.map((item, idx) => {
+        <View className="my-7 gap-3.5">
+          {HIGHLIGHTS.map((item) => {
             const Icon = item.icon;
             return (
-              <MotionView key={item.title} delay={90 + idx * 70}>
-                <View className="flex-row items-center gap-4 rounded-3xl border border-[#E2E8F0] dark:border-[#163656] bg-white dark:bg-[#0B1F33] p-4 shadow-sm shadow-slate-100 dark:shadow-none">
-                  <View className="h-12 w-12 items-center justify-center rounded-2xl bg-[#EAF4F5] dark:bg-[#112A44]">
-                    <Icon size={22} color={isDark ? '#83C5BE' : '#006D77'} />
-                  </View>
-                  <View className="flex-1">
-                    <Text className="font-inter-bold text-sm text-[#0B1F33] dark:text-white">{item.title}</Text>
-                    <Text className="font-inter text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                      {item.desc}
-                    </Text>
-                  </View>
+              <View
+                key={item.title}
+                className="flex-row items-center gap-4 rounded-3xl border border-[#E2E8F0] dark:border-[#163656] bg-white dark:bg-[#0B1F33] p-4 shadow-sm shadow-slate-100 dark:shadow-none"
+              >
+                <View className="h-12 w-12 items-center justify-center rounded-2xl bg-[#EAF4F5] dark:bg-[#112A44] shrink-0">
+                  <Icon size={22} color={isDark ? '#83C5BE' : '#006D77'} />
                 </View>
-              </MotionView>
+                <View className="flex-1">
+                  <Text className="font-inter-bold text-sm leading-5 text-[#0B1F33] dark:text-white">
+                    {item.title}
+                  </Text>
+                  <Text className="font-inter text-xs text-slate-500 dark:text-slate-400 mt-1 leading-4">
+                    {item.desc}
+                  </Text>
+                </View>
+              </View>
             );
           })}
         </View>
 
         {/* Action Buttons */}
-        <MotionView delay={300} className="w-full gap-3">
+        <View className="w-full gap-3">
           <Button
             title="Get Started"
             onPress={() => router.push('/(auth)/register')}
@@ -90,7 +93,7 @@ export default function OnboardingScreen() {
             onPress={() => router.push('/(auth)/login')}
             className="w-full"
           />
-        </MotionView>
+        </View>
       </ScrollView>
     </SafeAreaView>
   );

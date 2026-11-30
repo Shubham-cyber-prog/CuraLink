@@ -69,11 +69,24 @@ export interface MobileAppointment {
   } | null;
 }
 
+const IST_DATE_ISO = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
 function formatDateLabel(raw?: string): string {
   if (!raw) return 'Upcoming';
   const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return raw;
-  return d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  return d.toLocaleDateString('en-IN', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  });
 }
 
 export default function AppointmentsScreen() {
@@ -96,6 +109,7 @@ export default function AppointmentsScreen() {
   const [upiQrData, setUpiQrData] = useState<any | null>(null);
   const [loadingUpiQr, setLoadingUpiQr] = useState(false);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
+  const [payError, setPayError] = useState<string | null>(null);
   const [paymentSuccessData, setPaymentSuccessData] = useState<any | null>(null);
   const [receiptModalAppt, setReceiptModalAppt] = useState<MobileAppointment | null>(null);
 
@@ -103,14 +117,17 @@ export default function AppointmentsScreen() {
   const [rescheduleAppt, setRescheduleAppt] = useState<MobileAppointment | null>(null);
   const [rescheduleDates] = useState(() => {
     const out: Array<{ iso: string; label: string }> = [];
-    const now = new Date();
-    const ist = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + 5.5 * 3600000);
+    const baseMs = Date.now();
     for (let i = 0; i < 7; i++) {
-      const d = new Date(ist);
-      d.setDate(d.getDate() + i);
+      const d = new Date(baseMs + i * 86400000);
       out.push({
-        iso: d.toISOString().split('T')[0],
-        label: i === 0 ? 'Today' : i === 1 ? 'Tmrw' : d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }),
+        iso: IST_DATE_ISO.format(d),
+        label:
+          i === 0
+            ? 'Today'
+            : i === 1
+            ? 'Tmrw'
+            : d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }),
       });
     }
     return out;
@@ -168,6 +185,7 @@ export default function AppointmentsScreen() {
 
   const handleOpenPayModal = async (appt: MobileAppointment) => {
     setPayingAppt(appt);
+    setPayError(null);
     setPaymentSuccessData(null);
     setUtrInput('');
     setUpiQrData(null);
@@ -186,11 +204,7 @@ export default function AppointmentsScreen() {
 
   const executePayment = async () => {
     if (!payingAppt) return;
-    if (payMethod === 'UPI' && !utrInput.trim() && !upiVpa.trim()) {
-      Alert.alert('UTR Required', 'Enter the 12-digit UTR / Transaction reference or your paying UPI ID after scanning.');
-      return;
-    }
-
+    setPayError(null);
     setIsProcessingPayment(true);
     try {
       if (payMethod === 'UPI') {
@@ -227,7 +241,9 @@ export default function AppointmentsScreen() {
       }
       await fetchAppointments();
     } catch (err: any) {
-      Alert.alert('Payment Error', err?.message || 'Could not process payment.');
+      const msg = err?.message || 'Could not process payment.';
+      setPayError(msg);
+      Alert.alert('Payment Notice', msg);
     } finally {
       setIsProcessingPayment(false);
     }
@@ -249,7 +265,7 @@ export default function AppointmentsScreen() {
   }, []);
 
   const handleOpenReschedule = (appt: MobileAppointment) => {
-    const defaultDate = rescheduleDates[0]?.iso || new Date().toISOString().split('T')[0];
+    const defaultDate = rescheduleDates[0]?.iso || IST_DATE_ISO.format(new Date());
     setRescheduleAppt(appt);
     setRescheduleDateIso(defaultDate);
     fetchRescheduleSlots(appt.doctorId, defaultDate);
@@ -592,7 +608,7 @@ export default function AppointmentsScreen() {
       </ScrollView>
 
       {/* ── FAST PAYMENT CHECKOUT MODAL ── */}
-      <Modal visible={Boolean(payingAppt)} animationType="slide" transparent>
+      <Modal visible={Boolean(payingAppt)} animationType="none" transparent>
         <View className="flex-1 bg-black/60 justify-end">
           <View
             style={{ paddingBottom: Math.max(insets.bottom, 24) }}
@@ -697,10 +713,10 @@ export default function AppointmentsScreen() {
                             Loading doctor&apos;s QR scanner...
                           </Text>
                         </View>
-                      ) : upiQrData?.qrImage ? (
+                      ) : upiQrData?.uploadedQrImage || upiQrData?.qrImage ? (
                         <View className="items-center p-3 rounded-2xl bg-white border border-slate-200">
                           <Image
-                            source={{ uri: upiQrData.qrImage }}
+                            source={{ uri: upiQrData.uploadedQrImage || upiQrData.qrImage }}
                             className="w-36 h-36"
                             resizeMode="contain"
                           />
@@ -712,7 +728,7 @@ export default function AppointmentsScreen() {
                           {Boolean(upiQrData.upiUri) && (
                             <TouchableOpacity
                               onPress={() => Linking.openURL(upiQrData.upiUri)}
-                              className="mt-2 px-3 py-1 rounded-full bg-[#EAF4F5] flex-row items-center gap-1"
+                              className="mt-2 px-3 py-1.5 rounded-full bg-[#EAF4F5] flex-row items-center gap-1"
                             >
                               <ExternalLink size={11} color="#006D77" />
                               <Text className="font-inter-bold text-[11px] text-[#006D77]">
@@ -726,9 +742,10 @@ export default function AppointmentsScreen() {
                       <TextInput
                         value={utrInput}
                         onChangeText={setUtrInput}
-                        placeholder="Enter 12-digit UTR / Payment Ref No."
+                        placeholder="12-digit UTR / Payment Ref (optional)"
                         placeholderTextColor="#94A3B8"
-                        className="rounded-xl border border-[#E2E8F0] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#0B1F33] px-3.5 py-2.5 font-inter text-xs text-[#0B1F33] dark:text-white"
+                        style={{ minHeight: 44, paddingVertical: 8 }}
+                        className="rounded-xl border border-[#E2E8F0] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#0B1F33] px-3.5 font-inter text-xs text-[#0B1F33] dark:text-white"
                       />
                       <TextInput
                         value={upiVpa}
@@ -736,11 +753,18 @@ export default function AppointmentsScreen() {
                         placeholder="Your paying UPI ID (optional)"
                         placeholderTextColor="#94A3B8"
                         autoCapitalize="none"
-                        className="rounded-xl border border-[#E2E8F0] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#0B1F33] px-3.5 py-2.5 font-inter text-xs text-[#0B1F33] dark:text-white"
+                        style={{ minHeight: 44, paddingVertical: 8 }}
+                        className="rounded-xl border border-[#E2E8F0] dark:border-[#163656] bg-[#F6F8F9] dark:bg-[#0B1F33] px-3.5 font-inter text-xs text-[#0B1F33] dark:text-white"
                       />
                     </View>
                   )}
                 </View>
+
+                {payError ? (
+                  <View className="mb-3 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 p-3">
+                    <Text className="font-inter text-xs leading-4 text-rose-700 dark:text-rose-300">{payError}</Text>
+                  </View>
+                ) : null}
 
                 {/* Amount to pay */}
                 <Card className="p-3.5 mb-4 flex-row justify-between items-center bg-[#F8FAFB] dark:bg-[#0B1F33] border border-[#E2E8F0] dark:border-[#163656]">
@@ -767,7 +791,7 @@ export default function AppointmentsScreen() {
       </Modal>
 
       {/* ── 2. DOCTOR RATING & REVIEW MODAL ── */}
-      <Modal visible={Boolean(reviewingAppt)} animationType="slide" transparent>
+      <Modal visible={Boolean(reviewingAppt)} animationType="none" transparent>
         <View className="flex-1 bg-black/60 justify-end">
           <View
             style={{ paddingBottom: Math.max(insets.bottom, 20) }}
@@ -909,7 +933,7 @@ export default function AppointmentsScreen() {
       </Modal>
 
       {/* ── 3. PATIENT DIGITAL PRESCRIPTION (E-RX) VIEWER MODAL ── */}
-      <Modal visible={Boolean(viewingRx)} animationType="slide" transparent>
+      <Modal visible={Boolean(viewingRx)} animationType="none" transparent>
         <View className="flex-1 bg-black/60 justify-end">
           <View
             style={{ paddingBottom: Math.max(insets.bottom, 20) }}
@@ -1039,7 +1063,7 @@ export default function AppointmentsScreen() {
       </Modal>
 
       {/* ── 4. 1-CLICK RESCHEDULE MODAL ── */}
-      <Modal visible={Boolean(rescheduleAppt)} animationType="slide" transparent>
+      <Modal visible={Boolean(rescheduleAppt)} animationType="none" transparent>
         <View className="flex-1 bg-black/60 justify-end">
           <View
             style={{ paddingBottom: Math.max(insets.bottom, 20) }}

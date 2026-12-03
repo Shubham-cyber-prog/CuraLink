@@ -54,6 +54,7 @@ export class ConsultationSignalingClient {
   private ws: WebSocket | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectWsTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private usingFallback = false;
 
@@ -75,9 +76,11 @@ export class ConsultationSignalingClient {
     this.connectWebSocket();
   }
 
-  private connectWebSocket(): void {
+  private connectWebSocket(isRetryFromFallback = false): void {
     if (this.closed || typeof window === "undefined") return;
-    this.config.onTransportChange?.("connecting");
+    if (!isRetryFromFallback) {
+      this.config.onTransportChange?.("connecting");
+    }
 
     try {
       const url = buildConsultationWsUrl({
@@ -97,14 +100,19 @@ export class ConsultationSignalingClient {
           ws.close();
           this.activateHttpFallback();
         }
-      }, 4000);
+      }, 10000);
 
       ws.onopen = () => {
         clearTimeout(connectTimeout);
+        if (this.reconnectWsTimer) {
+          clearTimeout(this.reconnectWsTimer);
+          this.reconnectWsTimer = null;
+        }
         this.usingFallback = false;
         this.stopPolling();
         this.config.onTransportChange?.("websocket");
 
+        if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
         this.heartbeatTimer = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: "ping" }));
@@ -143,7 +151,16 @@ export class ConsultationSignalingClient {
   }
 
   private async activateHttpFallback(): Promise<void> {
-    if (this.closed || this.usingFallback) return;
+    if (this.closed) return;
+    if (!this.reconnectWsTimer) {
+      this.reconnectWsTimer = setTimeout(() => {
+        this.reconnectWsTimer = null;
+        if (!this.closed && this.usingFallback) {
+          this.connectWebSocket(true);
+        }
+      }, 20000);
+    }
+    if (this.usingFallback) return;
     this.usingFallback = true;
     this.config.onTransportChange?.("http-fallback");
 
@@ -230,6 +247,10 @@ export class ConsultationSignalingClient {
   close(): void {
     this.closed = true;
     this.stopPolling();
+    if (this.reconnectWsTimer) {
+      clearTimeout(this.reconnectWsTimer);
+      this.reconnectWsTimer = null;
+    }
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;

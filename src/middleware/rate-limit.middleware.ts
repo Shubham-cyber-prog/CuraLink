@@ -50,16 +50,25 @@ export const aiLimiter = rateLimit({
 // Alias for backwards compatibility if referenced
 export const symptomCheckerLimiter = aiLimiter;
 
+function isRealtimeSignalingPath(req: any): boolean {
+  const url = String(req?.originalUrl || req?.url || '');
+  return (
+    url.includes('/consultations/') &&
+    (url.includes('/signal') || url.includes('/presence'))
+  );
+}
+
 /**
  * General API rate limiter across all /api/ endpoints.
- * Default MemoryStore used (100 requests per minute).
+ * Default MemoryStore used (100 requests per minute). Real-time WebRTC signaling fallback
+ * polling is exempted so multi-device calls behind shared WiFi NAT never drop.
  */
 export const apiLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
   max: 100, // 100 requests per minute per IP
   standardHeaders: true,
   legacyHeaders: false,
-  skip: shouldSkip,
+  skip: (req) => shouldSkip(req) || isRealtimeSignalingPath(req),
   message: {
     success: false,
     message: 'Too many requests, please try again later.',

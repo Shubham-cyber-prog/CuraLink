@@ -53,6 +53,26 @@ describe('Middleware Unit Tests', () => {
         role: Role.PATIENT,
       });
     });
+
+    it('should prefer valid Authorization Bearer token over stale curalink_access cookie', () => {
+      const validToken = generateToken({
+        id: 'user-2',
+        email: 'doctor@curalink.com',
+        role: Role.DOCTOR,
+      });
+
+      mockReq.headers = { authorization: `Bearer ${validToken}` };
+      (mockReq as any).cookies = { curalink_access: 'expired.or.stale.cookie.token' };
+
+      authenticate(mockReq as Request, mockRes as Response, mockNext);
+
+      expect(mockNext).toHaveBeenCalledWith();
+      expect(mockReq.user).toEqual({
+        id: 'user-2',
+        email: 'doctor@curalink.com',
+        role: Role.DOCTOR,
+      });
+    });
   });
 
   describe('authorize Middleware', () => {

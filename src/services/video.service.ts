@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import prisma from '../lib/prisma';
 import { NotFoundError } from '../utils/errors';
+import { env } from '../config/env';
 
 export interface VideoRoomResult {
   roomName: string;
@@ -20,16 +21,37 @@ export class VideoService {
   }
 
   /**
-   * Standard low-latency ICE/STUN servers for encrypted peer-to-peer WebRTC connections.
+   * Standard low-latency ICE/STUN servers plus optional configurable TURN relay
+   * for encrypted peer-to-peer WebRTC connections across strict NAT/cellular networks.
    */
   getIceServers(): IceServerConfig[] {
-    return [
+    const servers: IceServerConfig[] = [
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
       { urls: 'stun:stun2.l.google.com:19302' },
       { urls: 'stun:stun3.l.google.com:19302' },
       { urls: 'stun:stun.cloudflare.com:3478' },
     ];
+
+    const turnUrlsRaw = process.env.TURN_URLS?.trim() || env.TURN_URLS;
+    const turnUsername = process.env.TURN_USERNAME?.trim() || env.TURN_USERNAME;
+    const turnCredential = process.env.TURN_CREDENTIAL?.trim() || env.TURN_CREDENTIAL;
+
+    if (turnUrlsRaw) {
+      const turnList = turnUrlsRaw
+        .split(',')
+        .map((u) => u.trim())
+        .filter(Boolean);
+      if (turnList.length > 0) {
+        servers.push({
+          urls: turnList.length === 1 ? turnList[0] : turnList,
+          ...(turnUsername ? { username: turnUsername } : {}),
+          ...(turnCredential ? { credential: turnCredential } : {}),
+        });
+      }
+    }
+
+    return servers;
   }
 
   /**

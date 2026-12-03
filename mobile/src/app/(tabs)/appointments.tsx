@@ -44,6 +44,7 @@ import { Button } from '../../components/Button';
 import { MotionView, MotionPressable } from '../../components/Motion';
 import { useTheme } from '../../lib/theme-context';
 import { api } from '../../lib/api';
+import { filterFutureSlotsIST } from '../../lib/date-time';
 
 export interface MobileAppointment {
   id: string;
@@ -253,7 +254,8 @@ export default function AppointmentsScreen() {
     setLoadingRescheduleSlots(true);
     try {
       const res = await api.get<any>(`/doctors/${doctorId}/availability?date=${encodeURIComponent(dateIso)}&timezone=Asia/Kolkata`);
-      const slots: string[] = Array.isArray(res?.data?.slots) ? res.data.slots : [];
+      const rawSlots: string[] = Array.isArray(res?.data?.slots) ? res.data.slots : [];
+      const slots = filterFutureSlotsIST(dateIso, rawSlots);
       setRescheduleSlots(slots);
       setRescheduleTime(slots[0] || null);
     } catch {

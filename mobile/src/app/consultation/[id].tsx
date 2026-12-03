@@ -31,6 +31,7 @@ import {
   ExternalLink,
   Star,
   CheckCircle2,
+  Hand,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '../../components/Button';
@@ -75,6 +76,8 @@ export default function MobileConsultationScreen() {
   // In-Call Media & Session State
   const [isMicMuted, setIsMicMuted] = useState(false);
   const [isVideoMuted, setIsVideoMuted] = useState(false);
+  const [isHandRaised, setIsHandRaised] = useState(false);
+  const [remoteHandBanner, setRemoteHandBanner] = useState<string | null>(null);
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
 
@@ -177,7 +180,7 @@ export default function MobileConsultationScreen() {
   };
 
   // 4. In-Call JavaScript Bridge & Controls
-  const sendCommandToMeeting = (type: 'TOGGLE_AUDIO' | 'TOGGLE_VIDEO' | 'HANGUP') => {
+  const sendCommandToMeeting = (type: 'TOGGLE_AUDIO' | 'TOGGLE_VIDEO' | 'TOGGLE_HAND' | 'HANGUP') => {
     const payload = JSON.stringify({ type });
     webViewRef.current?.injectJavaScript(`
       try {
@@ -195,6 +198,11 @@ export default function MobileConsultationScreen() {
   const toggleVideo = () => {
     sendCommandToMeeting('TOGGLE_VIDEO');
     setIsVideoMuted((prev) => !prev);
+  };
+
+  const toggleHandRaise = () => {
+    sendCommandToMeeting('TOGGLE_HAND');
+    setIsHandRaised((prev) => !prev);
   };
 
   const handleEndCall = () => {
@@ -240,10 +248,19 @@ export default function MobileConsultationScreen() {
         setRemoteConnected(true);
       } else if (msg.type === 'PARTICIPANT_LEFT') {
         setRemoteConnected(false);
+        setRemoteHandBanner(null);
       } else if (msg.type === 'AUDIO_MUTE_CHANGED') {
         setIsMicMuted(Boolean(msg.muted));
       } else if (msg.type === 'VIDEO_MUTE_CHANGED') {
         setIsVideoMuted(Boolean(msg.muted));
+      } else if (msg.type === 'LOCAL_HAND_CHANGED') {
+        setIsHandRaised(Boolean(msg.raised));
+      } else if (msg.type === 'REMOTE_HAND_RAISED') {
+        if (msg.raised) {
+          setRemoteHandBanner(`${msg.fromName || 'Participant'}: ${msg.text || 'Raised Hand'}`);
+        } else {
+          setRemoteHandBanner(null);
+        }
       }
     } catch {
       // non-JSON event message
@@ -329,6 +346,10 @@ export default function MobileConsultationScreen() {
           let remotePeerId = null;
           let audioEnabled = true;
           let videoEnabled = true;
+          let handRaised = false;
+          let pendingCandidates = [];
+          let disposed = false;
+          let reconnectAttempts = 0;
 
           const postRN = (obj) => {
             try {
@@ -347,10 +368,36 @@ export default function MobileConsultationScreen() {
             if (sb && sub) sb.textContent = sub;
           };
 
+          const applyVideoQuality = (conn) => {
+            try {
+              if (!conn || typeof conn.getSenders !== 'function') return;
+              conn.getSenders().forEach((sender) => {
+                if (sender.track && sender.track.kind === 'video') {
+                  try {
+                    const params = sender.getParameters();
+                    if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+                    params.encodings[0].maxBitrate = 1200000;
+                    params.degradationPreference = 'balanced';
+                    sender.setParameters(params).catch(() => {});
+                  } catch (e) {}
+                }
+              });
+            } catch (e) {}
+          };
+
+          const flushPendingCandidates = async (conn) => {
+            while (pendingCandidates.length > 0 && conn && conn.remoteDescription) {
+              const cand = pendingCandidates.shift();
+              try {
+                await conn.addIceCandidate(new RTCIceCandidate(cand));
+              } catch (e) {}
+            }
+          };
+
           const createPeerConn = (targetPeerId) => {
-            if (pc) return pc;
+            if (pc && pc.signalingState !== 'closed') return pc;
             remotePeerId = targetPeerId;
-            pc = new RTCPeerConnection({ iceServers });
+            pc = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 4 });
 
             if (localStream) {
               localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
@@ -376,7 +423,12 @@ export default function MobileConsultationScreen() {
             };
 
             pc.onconnectionstatechange = () => {
-              if (pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed' || pc.connectionState === 'closed')) {
+              if (!pc) return;
+              if (pc.connectionState === 'connected') {
+                applyVideoQuality(pc);
+              } else if (pc.connectionState === 'failed') {
+                try { if (pc.restartIce) pc.restartIce(); } catch (e) {}
+              } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'closed') {
                 postRN({ type: 'PARTICIPANT_LEFT' });
               }
             };
@@ -393,17 +445,8 @@ export default function MobileConsultationScreen() {
             }
           }
 
-          async function start() {
-            try {
-              if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-                localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-                const lv = document.getElementById('localVideo');
-                if (lv) lv.srcObject = localStream;
-              }
-            } catch (e) {
-              setOverlay(true, 'Camera/Mic Access Needed', 'Check app permissions or tap Browser above.');
-            }
-
+          function connectWs() {
+            if (disposed) return;
             const qs = new URLSearchParams({
               appointmentId,
               token,
@@ -414,6 +457,7 @@ export default function MobileConsultationScreen() {
             ws = new WebSocket(wsUrlBase + '?' + qs.toString());
 
             ws.onopen = () => {
+              reconnectAttempts = 0;
               setOverlay(true, 'Waiting for the other participant...', 'Connected directly via CuraLink WebRTC.');
             };
 
@@ -433,25 +477,70 @@ export default function MobileConsultationScreen() {
                   }
                 } else if (msg.type === 'peer-left') {
                   postRN({ type: 'PARTICIPANT_LEFT' });
+                  postRN({ type: 'REMOTE_HAND_RAISED', raised: false });
                   if (pc) { pc.close(); pc = null; }
+                  pendingCandidates = [];
                   setOverlay(true, 'Participant left the room', 'You may wait or tap Leave when done.');
                 } else if (msg.type === 'offer' && msg.sdp) {
                   const conn = createPeerConn(msg.fromPeerId);
                   await conn.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+                  await flushPendingCandidates(conn);
                   const answer = await conn.createAnswer();
                   await conn.setLocalDescription(answer);
                   ws.send(JSON.stringify({ type: 'answer', targetPeerId: msg.fromPeerId, sdp: conn.localDescription }));
                 } else if (msg.type === 'answer' && msg.sdp && pc) {
                   await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-                } else if (msg.type === 'ice-candidate' && msg.candidate && pc) {
-                  await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+                  await flushPendingCandidates(pc);
+                } else if (msg.type === 'ice-candidate' && msg.candidate) {
+                  if (!pc || !pc.remoteDescription) {
+                    pendingCandidates.push(msg.candidate);
+                  } else {
+                    await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+                  }
+                } else if (msg.type === 'reaction') {
+                  const lowered = msg.handRaised === false || String(msg.reaction || '').toLowerCase().includes('lower');
+                  postRN({
+                    type: 'REMOTE_HAND_RAISED',
+                    raised: !lowered,
+                    fromName: msg.fromName || 'Participant',
+                    text: msg.reaction || 'Raised Hand',
+                  });
                 }
               } catch (e) {}
             };
 
-            ws.onerror = () => {
-              setOverlay(true, 'Signaling Connection Interrupted', 'Check network or tap Leave & retry.');
+            ws.onclose = () => {
+              if (disposed) return;
+              const delay = Math.min(10000, 1500 * Math.pow(1.5, reconnectAttempts));
+              reconnectAttempts += 1;
+              setOverlay(true, 'Reconnecting Consultation...', 'Restoring real-time audio/video signaling.');
+              setTimeout(connectWs, delay);
             };
+
+            ws.onerror = () => {
+              // Handled cleanly by onclose retry
+            };
+          }
+
+          async function start() {
+            try {
+              if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                try {
+                  localStream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 }, facingMode: 'user' },
+                    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+                  });
+                } catch (constraintErr) {
+                  localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+                }
+                const lv = document.getElementById('localVideo');
+                if (lv) lv.srcObject = localStream;
+              }
+            } catch (e) {
+              setOverlay(true, 'Camera/Mic Access Needed', 'Check app permissions or tap Browser above.');
+            }
+
+            connectWs();
           }
 
           function handleBridge(event) {
@@ -469,7 +558,19 @@ export default function MobileConsultationScreen() {
                 postRN({ type: 'VIDEO_MUTE_CHANGED', muted: !videoEnabled });
                 if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'media-state', cameraOn: videoEnabled }));
               }
+              if (cmd.type === 'TOGGLE_HAND') {
+                handRaised = !handRaised;
+                postRN({ type: 'LOCAL_HAND_CHANGED', raised: handRaised });
+                if (ws && ws.readyState === 1) {
+                  ws.send(JSON.stringify({
+                    type: 'reaction',
+                    reaction: handRaised ? 'Raised Hand / Ready' : 'Hand Lowered',
+                    handRaised,
+                  }));
+                }
+              }
               if (cmd.type === 'HANGUP') {
+                disposed = true;
                 if (pc) pc.close();
                 if (ws) ws.close();
                 if (localStream) localStream.getTracks().forEach((t) => t.stop());
@@ -751,6 +852,16 @@ export default function MobileConsultationScreen() {
           </View>
         </View>
 
+        {/* Floating Raised Hand Banner */}
+        {(remoteHandBanner || isHandRaised) && (
+          <View className="bg-amber-500 px-4 py-1.5 flex-row items-center justify-center gap-2 z-20">
+            <Hand size={14} color="#0F172A" />
+            <Text className="font-inter-bold text-xs text-slate-950" numberOfLines={1}>
+              {remoteHandBanner || 'You raised your hand'}
+            </Text>
+          </View>
+        )}
+
         {/* Embedded In-App Video Frame with full WebRTC permission handling */}
         <View className="flex-1 bg-black">
           <WebView
@@ -828,6 +939,18 @@ export default function MobileConsultationScreen() {
             className="h-14 w-14 rounded-full bg-red-600 active:bg-red-700 items-center justify-center shadow-lg shadow-red-900/50"
           >
             <PhoneOff size={24} color="#FFFFFF" />
+          </Pressable>
+
+          {/* Raise Hand Toggle */}
+          <Pressable
+            onPress={toggleHandRaise}
+            className={`h-12 w-12 rounded-full items-center justify-center border ${
+              isHandRaised
+                ? 'bg-amber-500 border-amber-300'
+                : 'bg-slate-800 border-slate-700'
+            }`}
+          >
+            <Hand size={20} color={isHandRaised ? '#0F172A' : '#FFFFFF'} />
           </Pressable>
 
           {/* Camera Toggle */}

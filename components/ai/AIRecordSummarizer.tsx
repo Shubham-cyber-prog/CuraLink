@@ -49,7 +49,8 @@ export function AIRecordSummarizer() {
         });
 
         if (!res.ok) {
-          throw new Error("Failed to summarize report");
+          const errBody = await res.json().catch(() => null);
+          throw new Error(errBody?.error || "Failed to summarize report");
         }
 
         const reader = res.body?.getReader();
@@ -71,9 +72,9 @@ export function AIRecordSummarizer() {
             "I couldn't generate a summary. Please check that you've pasted a valid medical report."
           );
         }
-      } catch (err) {
+      } catch (err: any) {
         setSummary(
-          "⚠️ AI summarizer is temporarily unavailable. Please try again in a moment."
+          `⚠️ ${err?.message || "AI summarizer is temporarily unavailable. Please try again in a moment."}`
         );
       } finally {
         setIsLoading(false);

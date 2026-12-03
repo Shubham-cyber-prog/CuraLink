@@ -99,4 +99,36 @@ describe('DoctorScheduleService Tests', () => {
     expect(result.vacationMode).toBe(false);
     expect(result.isBlockedOrClosed).toBe(false);
   });
+
+  it('hides elapsed slots in IST (e.g. 9 AM, 10 AM, 11 AM at 12:00 PM IST) across summary & date queries', async () => {
+    const targetDate = '2026-12-01';
+    const noonIstMs = new Date('2026-12-01T12:00:00+05:30').getTime();
+
+    const filtered = service.filterUpcomingSlots(
+      targetDate,
+      ['09:00 AM', '10:00 AM', '11:00 AM', '12:00 PM', '12:30 PM', '03:00 PM'],
+      'Asia/Kolkata',
+      noonIstMs,
+      5
+    );
+    expect(filtered).toEqual(['12:30 PM', '03:00 PM']);
+
+    // Yesterday's date must yield zero available slots via pure UTC comparison
+    const yesterdayIst = new Date(Date.now() - 2 * 86400000).toLocaleDateString('en-CA', {
+      timeZone: 'Asia/Kolkata',
+    });
+    const config = service.getDefaultConfig();
+    config.customDateSlots[yesterdayIst] = ['09:00 AM', '10:00 AM', '04:00 PM'];
+    const bio = service.serializeBioWithSchedule('Practice bio', config);
+
+    (prisma.doctorProfile.findFirst as jest.Mock).mockResolvedValue({
+      id: 'prof-1',
+      userId: 'doc-user-1',
+      bio,
+    });
+    (prisma.appointment.findMany as jest.Mock).mockResolvedValue([]);
+
+    const pastResult = await service.getAvailableSlotsForDate('doc-user-1', yesterdayIst, 'Asia/Kolkata');
+    expect(pastResult.availableSlots).toEqual([]);
+  });
 });

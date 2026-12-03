@@ -89,14 +89,21 @@ app.use(
       },
     },
     crossOriginEmbedderPolicy: false,
+    crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
   })
 );
 
 // Custom security headers (Permissions-Policy, HSTS)
 app.use(securityHeaders);
 
-// Static uploads serving for E-Prescriptions
-app.use('/uploads', express.static(path.join(process.cwd(), 'public', 'uploads')));
+// Public static serving strictly scoped to profile avatars (private Rx PDFs require /api/prescriptions/:id/download auth)
+app.use(
+  '/uploads/avatars',
+  express.static(path.join(process.cwd(), 'public', 'uploads', 'avatars'), {
+    maxAge: '7d',
+  })
+);
 
 // Strict CORS: only allow origins specified in ALLOWED_ORIGINS (or no-origin for mobile apps)
 const allowedOrigins = env.ALLOWED_ORIGINS.split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean);
@@ -129,6 +136,7 @@ app.use(
       return callback(new Error(`Origin '${origin}' not allowed by CORS`));
     },
     credentials: true,
+    maxAge: 86400, // Cache CORS preflight OPTIONS responses for 24h to cut mobile/web latency
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: [
       'Content-Type',

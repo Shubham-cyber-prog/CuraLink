@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import {
@@ -19,9 +19,12 @@ import {
   Download,
   X,
   FileSpreadsheet,
+  Wifi,
+  RefreshCw,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { api } from "@/lib/api";
+import { api, getApiOrigin, getCachedCurrentUser, getStoredAccessToken, resolveMediaUrl } from "@/lib/api";
+import { MessagesWsClient, MessagesWsStatus } from "@/lib/messages-ws";
 import {
   formatDateIST,
   formatDoctorName,
@@ -93,202 +96,272 @@ export default function MessagesPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [wsStatus, setWsStatus] = useState<MessagesWsStatus>("connecting");
+  const [isCounterpartTyping, setIsCounterpartTyping] = useState(false);
   const [selectedAttachment, setSelectedAttachment] = useState<MedicalAttachment | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const wsClientRef = useRef<MessagesWsClient | null>(null);
+  const selectedContactRef = useRef<ChatContact | null>(null);
+  const currentUserRef = useRef<any>(null);
+  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const consecutiveFetchFailuresRef = useRef(0);
+
+  selectedContactRef.current = selectedContact;
+  currentUserRef.current = currentUser;
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  // 1. Load authenticated user & appointment-linked contacts via shared api client
-  useEffect(() => {
-    let mounted = true;
-    async function loadContacts() {
-      try {
-        setIsLoading(true);
-        const meRes = await api.get("/auth/me");
-        if (!meRes?.success || !meRes.data) return;
-        const user = meRes.data.user || meRes.data;
-        if (!mounted) return;
-        setCurrentUser(user);
-
-        const queryApptId =
-          typeof window !== "undefined"
-            ? new URLSearchParams(window.location.search).get("appointmentId")
-            : null;
-
-        const convRes = await api.get("/messages/conversations?limit=50").catch(() => null);
-        const unreadMap: Record<string, number> = {};
-        if (convRes?.success && Array.isArray(convRes.data)) {
-          for (const conv of convRes.data) {
-            if (conv.appointmentId) {
-              unreadMap[conv.appointmentId] = conv.unreadCount || 0;
-            }
-          }
-        }
-
-        if (user.role === "DOCTOR") {
-          const apptRes = await api.get("/doctor/me/appointments");
-          if (apptRes?.success && Array.isArray(apptRes.data) && mounted) {
-            const map = new Map<string, ChatContact>();
-            for (const a of apptRes.data) {
-              if (!map.has(a.patientId)) {
-                map.set(a.patientId, {
-                  id: a.patientId,
-                  name: a.patientName || "Patient",
-                  subtitle: `${formatDateIST(a.date)} • ${a.time} IST`,
-                  appointmentId: a.id,
-                  date: a.date,
-                  time: a.time,
-                  status: (a.status || "PENDING").toUpperCase(),
-                  unreadCount: unreadMap[a.id] || 0,
-                });
-              }
-            }
-            const list = Array.from(map.values());
-            setContacts(list);
-            const matched = queryApptId
-              ? list.find((c) => c.appointmentId === queryApptId)
-              : undefined;
-            if (matched) setSelectedContact(matched);
-            else if (list.length > 0) setSelectedContact(list[0]);
-          }
-        } else {
-          const [apptRes, docRes, rxRes] = await Promise.all([
-            api.get("/appointments/my-appointments").catch(() => null),
-            api.get("/doctors/verified").catch(() => null),
-            api.get("/prescriptions/my-prescriptions").catch(() => null),
-          ]);
-
-          if (rxRes?.success && Array.isArray(rxRes.data) && mounted) {
-            const rxAttachList: MedicalAttachment[] = rxRes.data.slice(0, 3).map((rx: any) => {
-              const diag = (rx.diagnosis || "E-Prescription").slice(0, 34);
-              const summaryContent = `Diagnosis: ${rx.diagnosis || "Consultation"}\nDoctor: ${rx.doctor?.name || "Attending Physician"}\nNotes: ${rx.notes || "As prescribed"}`;
-              const dataUri = `data:text/plain;charset=utf-8,${encodeURIComponent(summaryContent)}`;
-              return {
-                type: "DOCUMENT" as const,
-                name: `Rx_${diag.replace(/[^a-zA-Z0-9]+/g, "_")}.${rx.pdfUrl ? "pdf" : "txt"}`,
-                url: rx.pdfUrl || dataUri,
-                size: rx.pdfUrl ? "Verified E-Rx PDF" : "Clinical Rx Summary",
-                mimeType: rx.pdfUrl ? "application/pdf" : "text/plain",
-              };
-            });
-            setRealRxAttachments(rxAttachList);
-          }
-
-          const docMap: Record<string, any> = {};
-          if (docRes?.success && Array.isArray(docRes.data)) {
-            for (const d of docRes.data) {
-              docMap[d.id] = d;
-              if (d.userId) docMap[d.userId] = d;
-            }
-          }
-
-          if (apptRes?.success && Array.isArray(apptRes.data) && mounted) {
-            const map = new Map<string, ChatContact>();
-            const sorted = [...apptRes.data].sort((a: any, b: any) => {
-              if (a.status === "CONFIRMED" && b.status !== "CONFIRMED") return -1;
-              if (b.status === "CONFIRMED" && a.status !== "CONFIRMED") return 1;
-              return 0;
-            });
-
-            for (const a of sorted) {
-              const doc = a.doctor || docMap[a.doctorId] || {};
-              const docId = a.doctorId;
-              const safeName = formatDoctorName(
-                a.doctorName || doc?.name || doc?.user?.name || "Attending Specialist"
-              );
-              if (!map.has(docId)) {
-                map.set(docId, {
-                  id: docId,
-                  name: safeName,
-                  subtitle:
-                    a.doctorSpecialty ||
-                    doc?.specialty ||
-                    doc?.specialization ||
-                    "Specialist Consultation",
-                  avatarUrl:
-                    doc?.avatarUrl || doc?.user?.avatarUrl || getDoctorAvatar(safeName, doc?.photoUrl),
-                  appointmentId: a.id,
-                  date: a.date,
-                  time: a.time,
-                  status: (a.status || "PENDING").toUpperCase(),
-                  unreadCount: unreadMap[a.id] || 0,
-                });
-              }
-            }
-            const list = Array.from(map.values());
-            setContacts(list);
-            const matched = queryApptId
-              ? list.find((c) => c.appointmentId === queryApptId)
-              : undefined;
-            if (matched) setSelectedContact(matched);
-            else if (list.length > 0) setSelectedContact(list[0]);
-          }
-        }
-      } catch (err) {
-        console.warn("Error loading chat contacts:", err);
-      } finally {
-        if (mounted) setIsLoading(false);
-      }
-    }
-
-    loadContacts();
-    return () => {
-      mounted = false;
+  const mapServerMessage = useCallback((m: any, viewerId: string): ChatMessage => {
+    const parsed = parseMessageContent(m.content);
+    return {
+      id: m.id,
+      sender: m.senderId === viewerId ? "self" : "other",
+      text: parsed.text,
+      attachment: parsed.attachment,
+      read: Boolean(m.read),
+      time: new Date(m.createdAt).toLocaleTimeString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
     };
   }, []);
 
-  // 2. Live message polling using shared api client
+  const loadContacts = useCallback(async (preserveSelection = false) => {
+    try {
+      if (!preserveSelection) setIsLoading(true);
+      setLoadError(null);
+      const user = await getCachedCurrentUser();
+      if (!user) return;
+      setCurrentUser(user);
+
+      const queryApptId =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("appointmentId")
+          : null;
+
+      const [convRes, rxRes] = await Promise.all([
+        api.get("/messages/conversations?limit=50"),
+        user.role === "PATIENT"
+          ? api.get("/prescriptions/my-prescriptions").catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      if (rxRes?.success && Array.isArray(rxRes.data)) {
+        const rxAttachList: MedicalAttachment[] = rxRes.data.slice(0, 3).map((rx: any) => {
+          const diag = (rx.diagnosis || "E-Prescription").slice(0, 34);
+          const summaryContent = `Diagnosis: ${rx.diagnosis || "Consultation"}\nDoctor: ${rx.doctor?.name || "Attending Physician"}\nNotes: ${rx.notes || "As prescribed"}`;
+          const dataUri = `data:text/plain;charset=utf-8,${encodeURIComponent(summaryContent)}`;
+          const protectedRxUrl = rx.id ? `/api/prescriptions/${rx.id}/download` : "";
+          return {
+            type: "DOCUMENT" as const,
+            name: `Rx_${diag.replace(/[^a-zA-Z0-9]+/g, "_")}.${rx.pdfUrl ? "pdf" : "txt"}`,
+            url: rx.pdfUrl && protectedRxUrl ? resolveMediaUrl(protectedRxUrl) : dataUri,
+            size: rx.pdfUrl ? "Verified E-Rx PDF" : "Clinical Rx Summary",
+            mimeType: rx.pdfUrl ? "application/pdf" : "text/plain",
+          };
+        });
+        setRealRxAttachments(rxAttachList);
+      }
+
+      if (convRes?.success && Array.isArray(convRes.data)) {
+        // Group strictly by canonical conversation order from /messages/conversations
+        // so Doctor (laptop) and Patient (phone) always resolve to the exact same appointmentId.
+        const map = new Map<string, ChatContact>();
+
+        for (const conv of convRes.data) {
+          const apptId = conv.appointmentId || conv.id;
+          const counterpartId = conv.contact?.id || apptId;
+          const isDocCounterpart = conv.contact?.role === "DOCTOR" || user.role !== "DOCTOR";
+          const rawName = conv.contact?.name || (isDocCounterpart ? "Attending Specialist" : "Patient");
+          const displayName = isDocCounterpart ? formatDoctorName(rawName) : rawName;
+          const resolvedAvatar = resolveMediaUrl(conv.contact?.avatarUrl);
+          const contactEntry: ChatContact = {
+            id: counterpartId,
+            name: displayName,
+            subtitle: isDocCounterpart
+              ? conv.contact?.specialty || "Specialist Consultation"
+              : `${formatDateIST(conv.date)} • ${conv.time} IST`,
+            avatarUrl: isDocCounterpart
+              ? resolvedAvatar || getDoctorAvatar(displayName)
+              : resolvedAvatar || undefined,
+            appointmentId: apptId,
+            date: conv.date,
+            time: conv.time,
+            status: (conv.status || "PENDING").toUpperCase(),
+            unreadCount: conv.unreadCount || 0,
+          };
+
+          // Prefer explicitly requested ?appointmentId= if present, else first (most recent activity)
+          if (!map.has(counterpartId) || (queryApptId && apptId === queryApptId)) {
+            map.set(counterpartId, contactEntry);
+          }
+        }
+
+        const list = Array.from(map.values());
+        setContacts(list);
+
+        if (preserveSelection && selectedContactRef.current) {
+          const refreshed =
+            list.find((c) => c.appointmentId === selectedContactRef.current?.appointmentId) ||
+            list.find((c) => c.id === selectedContactRef.current?.id);
+          if (refreshed) {
+            setSelectedContact(refreshed);
+            return;
+          }
+        }
+
+        const matched = queryApptId
+          ? list.find((c) => c.appointmentId === queryApptId)
+          : undefined;
+        if (matched) setSelectedContact(matched);
+        else if (list.length > 0) setSelectedContact(list[0]);
+      }
+    } catch (err: any) {
+      console.warn("Error loading chat contacts:", err);
+      if (!preserveSelection) {
+        setLoadError(err?.message || "Could not load conversations. Please retry.");
+      }
+    } finally {
+      if (!preserveSelection) setIsLoading(false);
+    }
+  }, []);
+
+  // 1. Load authenticated user & unified conversations
   useEffect(() => {
-    const apptId = selectedContact?.appointmentId;
-    if (!apptId || !currentUser) {
+    loadContacts(false);
+  }, [loadContacts]);
+
+  // 2. Fetch messages helper for active appointment thread
+  const fetchMessages = useCallback(async () => {
+    const apptId = selectedContactRef.current?.appointmentId;
+    const viewer = currentUserRef.current;
+    if (!apptId || !viewer) return;
+
+    try {
+      const data = await api.get(`/messages?appointmentId=${encodeURIComponent(apptId)}&limit=100`);
+      if (data?.success && Array.isArray(data.data)) {
+        consecutiveFetchFailuresRef.current = 0;
+        const mapped = data.data.map((m: any) => mapServerMessage(m, viewer.id));
+        setMessages(mapped);
+        setContacts((prev) =>
+          prev.map((c) => (c.appointmentId === apptId ? { ...c, unreadCount: 0 } : c))
+        );
+      }
+    } catch (err: any) {
+      consecutiveFetchFailuresRef.current += 1;
+      if (consecutiveFetchFailuresRef.current >= 2) {
+        setSendError(err?.message || "Connection interrupted. Syncing messages...");
+      }
+    }
+  }, [mapServerMessage]);
+
+  // 3. Persistent Real-time WebSocket client + reconnect synchronization
+  useEffect(() => {
+    if (!currentUser?.id) return;
+
+    const client = new MessagesWsClient({
+      onStatusChange: (status) => {
+        setWsStatus(status);
+        if (status === "connected") {
+          setSendError((prev) => (prev?.includes("Syncing") ? null : prev));
+          fetchMessages();
+        }
+      },
+      onEvent: (event) => {
+        const viewer = currentUserRef.current;
+        if (!viewer) return;
+
+        if (event.type === "new_message" && event.message && event.appointmentId) {
+          const activeApptId = selectedContactRef.current?.appointmentId;
+          if (event.appointmentId === activeApptId) {
+            const mapped = mapServerMessage(event.message, viewer.id);
+            setMessages((prev) => {
+              if (prev.some((m) => m.id === mapped.id)) return prev;
+              return [...prev, mapped];
+            });
+            setIsCounterpartTyping(false);
+          } else {
+            let foundInContacts = false;
+            setContacts((prev) =>
+              prev.map((c) => {
+                if (c.appointmentId === event.appointmentId) {
+                  foundInContacts = true;
+                  return { ...c, unreadCount: (c.unreadCount || 0) + 1 };
+                }
+                return c;
+              })
+            );
+            if (!foundInContacts) {
+              loadContacts(true);
+            }
+          }
+        } else if (event.type === "messages_read") {
+          if (event.appointmentId === selectedContactRef.current?.appointmentId && event.readerId !== viewer.id) {
+            setMessages((prev) => prev.map((m) => (m.sender === "self" ? { ...m, read: true } : m)));
+          }
+        } else if (event.type === "typing") {
+          if (event.appointmentId === selectedContactRef.current?.appointmentId && event.userId !== viewer.id) {
+            setIsCounterpartTyping(Boolean(event.isTyping));
+          }
+        }
+      },
+    });
+
+    wsClientRef.current = client;
+    client.connect();
+
+    return () => {
+      client.disconnect();
+      wsClientRef.current = null;
+    };
+  }, [currentUser?.id, fetchMessages, loadContacts, mapServerMessage]);
+
+  // 4. Subscribe WebSocket + fetch history when active thread changes + reconnect/visibility sync
+  useEffect(() => {
+    const apptId = selectedContact?.appointmentId || null;
+    wsClientRef.current?.subscribe(apptId);
+    setIsCounterpartTyping(false);
+
+    if (!apptId || !currentUser?.id) {
       setMessages([]);
       return;
     }
-    let isMounted = true;
+
     setSendError(null);
-
-    async function fetchMessages() {
-      if (!apptId) return;
-      try {
-        const data = await api.get(`/messages?appointmentId=${encodeURIComponent(apptId)}&limit=100`);
-        if (data?.success && Array.isArray(data.data) && isMounted) {
-          const mapped: ChatMessage[] = data.data.map((m: any) => {
-            const parsed = parseMessageContent(m.content);
-            return {
-              id: m.id,
-              sender: m.senderId === currentUser.id ? "self" : "other",
-              text: parsed.text,
-              attachment: parsed.attachment,
-              read: Boolean(m.read),
-              time: new Date(m.createdAt).toLocaleTimeString("en-IN", {
-                timeZone: "Asia/Kolkata",
-                hour: "2-digit",
-                minute: "2-digit",
-              }),
-            };
-          });
-          setMessages(mapped);
-          setContacts((prev) =>
-            prev.map((c) => (c.appointmentId === apptId ? { ...c, unreadCount: 0 } : c))
-          );
-        }
-      } catch {
-        // Silent polling retry
-      }
-    }
-
+    consecutiveFetchFailuresRef.current = 0;
     fetchMessages();
-    const interval = setInterval(fetchMessages, 3000);
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
+
+    const pollMs = wsStatus === "connected" ? 15000 : 3500;
+    const interval = setInterval(() => {
+      if (typeof document === "undefined" || !document.hidden) {
+        fetchMessages();
+      }
+    }, pollMs);
+
+    const handleSync = () => {
+      if (typeof document === "undefined" || !document.hidden) {
+        fetchMessages();
+      }
     };
-  }, [selectedContact?.appointmentId, currentUser?.id]);
+
+    window.addEventListener("focus", handleSync);
+    window.addEventListener("online", handleSync);
+    document.addEventListener("visibilitychange", handleSync);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", handleSync);
+      window.removeEventListener("online", handleSync);
+      document.removeEventListener("visibilitychange", handleSync);
+    };
+  }, [selectedContact?.appointmentId, currentUser?.id, wsStatus, fetchMessages]);
 
   // 3. Handle file selection from local device (3.5 MB limit for encrypted JSON transport)
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -410,19 +483,54 @@ export default function MessagesPage() {
       />
 
       {/* Header */}
-      <div className="pb-6 border-b border-slate-200/80 dark:border-white/[0.08]">
-        <p className="text-xs font-medium uppercase tracking-[0.12em] text-[#006D77] dark:text-[#83C5BE] mb-1">
-          Direct Care Desk
-        </p>
-        <h1 className="font-serif text-3xl sm:text-[36px] leading-tight font-normal tracking-[-0.015em] text-[#0B1F33] dark:text-white">
-          Messages &amp; Clinical Attachments
-        </h1>
-        <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
-          Full-mode encrypted communication: send messages, photos, prescriptions, and PDF lab documents.
-        </p>
+      <div className="pb-6 border-b border-slate-200/80 dark:border-white/[0.08] flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-[0.12em] text-[#006D77] dark:text-[#83C5BE] mb-1">
+            Direct Care Desk
+          </p>
+          <h1 className="font-serif text-3xl sm:text-[36px] leading-tight font-normal tracking-[-0.015em] text-[#0B1F33] dark:text-white">
+            Messages &amp; Clinical Attachments
+          </h1>
+          <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+            Full-mode encrypted communication: send messages, photos, prescriptions, and PDF lab documents.
+          </p>
+        </div>
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 dark:border-white/[0.1] bg-white dark:bg-[#0B1F33] px-3 py-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+          <span
+            className={`h-2 w-2 rounded-full ${
+              wsStatus === "connected"
+                ? "bg-emerald-500"
+                : wsStatus === "connecting" || wsStatus === "reconnecting"
+                ? "bg-amber-400 animate-pulse"
+                : "bg-slate-400"
+            }`}
+          />
+          <span>
+            {wsStatus === "connected"
+              ? "Live sync active"
+              : wsStatus === "reconnecting"
+              ? "Reconnecting..."
+              : "Connecting..."}
+          </span>
+        </div>
       </div>
 
-      {isLoading ? (
+      {loadError ? (
+        <div className="rounded-[24px] border border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 p-6 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 text-sm text-rose-800 dark:text-rose-200">
+            <AlertCircle className="h-5 w-5 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => loadContacts(false)}
+            className="inline-flex items-center gap-1.5 rounded-full bg-rose-700 hover:bg-rose-800 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Retry
+          </button>
+        </div>
+      ) : isLoading ? (
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 h-[580px] rounded-[24px] border border-slate-200/75 dark:border-white/[0.08] bg-white dark:bg-[#0B1F33] p-5">
           <div className="md:col-span-4 space-y-3">
             <Skeleton className="h-10 w-full rounded-full" />
@@ -547,7 +655,9 @@ export default function MessagesPage() {
                       {selectedContact.name}
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {selectedContact.date
+                      {isCounterpartTyping
+                        ? "Typing..."
+                        : selectedContact.date
                         ? `${formatDateIST(selectedContact.date)}${selectedContact.time ? ` • ${selectedContact.time} IST` : ""}`
                         : selectedContact.subtitle}
                     </p>
@@ -621,10 +731,42 @@ export default function MessagesPage() {
                         {/* Document Attachment in Bubble */}
                         {m.attachment?.type === "DOCUMENT" && (
                           <a
-                            href={m.attachment.url}
+                            href={resolveMediaUrl(m.attachment.url) || m.attachment.url}
                             download={m.attachment.name}
                             target="_blank"
                             rel="noopener noreferrer"
+                            onClick={async (e) => {
+                              const rawUrl = m.attachment?.url || "";
+                              if (rawUrl.includes("/api/prescriptions/") || rawUrl.includes("/uploads/prescriptions/")) {
+                                e.preventDefault();
+                                try {
+                                  const match = rawUrl.match(/prescriptions\/([^/.?]+)/);
+                                  const fetchUrl =
+                                    rawUrl.includes("/api/prescriptions/")
+                                      ? resolveMediaUrl(rawUrl)
+                                      : match?.[1]
+                                      ? `${getApiOrigin()}/api/prescriptions/${match[1]}/download`
+                                      : resolveMediaUrl(rawUrl);
+                                  const token = getStoredAccessToken();
+                                  const resp = await fetch(fetchUrl, {
+                                    credentials: "include",
+                                    headers: token ? { Authorization: `Bearer ${token}` } : {},
+                                  });
+                                  if (!resp.ok) throw new Error("Unable to download protected E-Rx");
+                                  const blob = await resp.blob();
+                                  const objectUrl = URL.createObjectURL(blob);
+                                  const link = document.createElement("a");
+                                  link.href = objectUrl;
+                                  link.download = m.attachment?.name || "CuraLink-Rx.pdf";
+                                  document.body.appendChild(link);
+                                  link.click();
+                                  link.remove();
+                                  setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+                                } catch (err: any) {
+                                  setSendError(err?.message || "Failed to download protected prescription.");
+                                }
+                              }
+                            }}
                             className={`flex items-center gap-3 p-2.5 rounded-xl mb-2 border transition-colors ${
                               m.sender === "self"
                                 ? "bg-white/15 border-white/20 text-white hover:bg-white/25"
@@ -748,7 +890,18 @@ export default function MessagesPage() {
                 <input
                   type="text"
                   value={input}
-                  onChange={(e) => setInput(e.target.value)}
+                  onChange={(e) => {
+                    setInput(e.target.value);
+                    if (selectedContact?.appointmentId) {
+                      wsClientRef.current?.sendTyping(selectedContact.appointmentId, e.target.value.trim().length > 0);
+                      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+                      typingTimeoutRef.current = setTimeout(() => {
+                        if (selectedContact?.appointmentId) {
+                          wsClientRef.current?.sendTyping(selectedContact.appointmentId, false);
+                        }
+                      }, 1500);
+                    }
+                  }}
                   placeholder={`Message ${selectedContact.name} or send attachment...`}
                   className="flex-1 h-10 rounded-full border border-slate-200 dark:border-white/[0.1] bg-[#F4F7F8] dark:bg-[#071320] px-4 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-[#006D77] focus:bg-white dark:focus:bg-[#0B1F33] focus:outline-none"
                 />

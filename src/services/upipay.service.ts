@@ -3,6 +3,7 @@ import { generateUPIQR, buildIntentLinks, UPIPay, Environment } from 'upipay';
 import { prisma } from '../lib/prisma';
 import { env, getPaymentSigningSecret } from '../config/env';
 import { BadRequestError, NotFoundError, ServiceUnavailableError } from '../utils/errors';
+import { assertSlotAvailableForConfirmation } from '../utils/appointment-lock';
 import { doctorPayoutService } from './doctor-payout.service';
 
 export interface UPIQRDetails {
@@ -106,6 +107,18 @@ export class UPIPayService {
       throw new BadRequestError('Cannot generate payment QR for a cancelled appointment.');
     }
 
+    if (appointment.scheduledAt) {
+      const startMs = new Date(appointment.scheduledAt).getTime();
+      const endMs = appointment.endTime
+        ? new Date(appointment.endTime).getTime()
+        : startMs + 30 * 60 * 1000;
+      if (!Number.isNaN(endMs) && endMs < Date.now() - 15 * 60 * 1000) {
+        throw new BadRequestError(
+          'This appointment slot has already passed. Please choose an upcoming time slot.'
+        );
+      }
+    }
+
     const doctorProfile = appointment.doctor;
     const payoutSettings = doctorPayoutService.parsePayoutConfig(
       doctorProfile?.bio,
@@ -118,16 +131,26 @@ export class UPIPayService {
       doctorProfile?.id || '',
     ]);
 
-    const amount = doctorProfile?.consultationFee ?? payoutSettings.consultationFee ?? 500;
-    const defaultPlatformVpa = env.UPIPAY_VPA || 'curalink.health@okaxis';
+    const amount = Number(doctorProfile?.consultationFee ?? payoutSettings.consultationFee ?? 500);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new BadRequestError('Doctor consultation fee is invalid for UPI payment.');
+    }
+
+    const upiVpaRegex = /^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/;
+    const defaultPlatformVpa =
+      env.UPIPAY_VPA && upiVpaRegex.test(env.UPIPAY_VPA.trim())
+        ? env.UPIPAY_VPA.trim()
+        : 'curalink.health@okaxis';
     const hasUploadedQr = Boolean(customQr.qrImage);
-    const isDirectDoctorVpa = Boolean(
-      payoutSettings.payoutUpiId && payoutSettings.payoutUpiId.trim() !== '' && payoutSettings.payoutUpiId !== defaultPlatformVpa
+    const configuredDoctorVpa = payoutSettings.payoutUpiId?.trim() || '';
+    const isValidCustomDoctorVpa = Boolean(
+      configuredDoctorVpa &&
+        configuredDoctorVpa !== defaultPlatformVpa &&
+        upiVpaRegex.test(configuredDoctorVpa)
     );
-    // Only use platform fallback VPA for QR SDK when doctor has neither uploaded a scanner nor entered a custom VPA
-    const vpa = payoutSettings.payoutUpiId && payoutSettings.payoutUpiId.trim() !== ''
-      ? payoutSettings.payoutUpiId.trim()
-      : defaultPlatformVpa;
+    const isDirectDoctorVpa = isValidCustomDoctorVpa;
+    // Only use platform fallback VPA for QR SDK when doctor has neither uploaded a scanner nor entered a valid custom VPA
+    const vpa = isValidCustomDoctorVpa ? configuredDoctorVpa : defaultPlatformVpa;
 
     const doctorRawName = doctorProfile?.user?.name || 'Doctor';
     const doctorName = doctorRawName.startsWith('Dr.') ? doctorRawName : `Dr. ${doctorRawName}`;
@@ -140,18 +163,41 @@ export class UPIPayService {
 
     const note = `Cons with ${doctorName}`.slice(0, 28);
 
-    // Call UPIPay SDK to generate locked fixed-amount QR code & intent links when VPA is available
-    const qrResult = await generateUPIQR({
-      vpa,
-      name: merchantName,
-      amount,
-      orderId,
-      note,
-      mode: 'fixed',
-    });
+    // Call UPIPay SDK to generate locked fixed-amount QR code & intent links cleanly
+    let qrResult: { upiUri: string; qrImage: string } = {
+      upiUri: '',
+      qrImage: customQr.qrImage || '',
+    };
+    let intentLinks = {
+      generic: '',
+      phonepe: '',
+      gpay: '',
+      paytm: '',
+      bhim: '',
+    };
 
-    // Build intent links for mobile UPI applications (only route intents if custom VPA or default non-scanner checkout)
-    const intentLinks = buildIntentLinks(qrResult.upiUri);
+    try {
+      const sdkQr = await generateUPIQR({
+        vpa,
+        name: merchantName,
+        amount,
+        orderId,
+        note,
+        mode: 'fixed',
+      });
+      qrResult = sdkQr;
+      intentLinks = buildIntentLinks(sdkQr.upiUri);
+    } catch (qrErr: any) {
+      if (!hasUploadedQr) {
+        throw new BadRequestError(
+          qrErr?.message || 'Unable to generate UPI payment QR for this consultation.'
+        );
+      }
+      console.warn(
+        '[UPIPayService] Dynamic UPI intent generation skipped; serving uploaded clinic QR:',
+        qrErr?.message || qrErr
+      );
+    }
 
     // Upsert pending payment record in database
     await prisma.payment.upsert({
@@ -278,20 +324,20 @@ export class UPIPayService {
       };
     }
 
-    // If PSP client is configured, check status via merchant gateway API
+    // If PSP client is configured, check status via merchant gateway API without swallowing FAILED responses
     if (this.pspClient) {
+      let pspStatus: { status?: string } | null = null;
       try {
-        const pspStatus = await this.pspClient.checkStatus(orderId);
-        if (pspStatus.status === 'FAILED') {
-          await prisma.payment.update({
-            where: { appointmentId },
-            data: { status: 'FAILED' },
-          });
-          throw new BadRequestError('PSP reported payment failed or cancelled by user.');
-        }
+        pspStatus = await this.pspClient.checkStatus(orderId);
       } catch (err: any) {
-        // If status check threw error but user provided UTR in direct QR mode, log and proceed
         console.warn('[UPIPayService] PSP status check error:', err?.message || err);
+      }
+      if (pspStatus?.status === 'FAILED') {
+        await prisma.payment.update({
+          where: { appointmentId },
+          data: { status: 'FAILED' },
+        });
+        throw new BadRequestError('PSP reported payment failed or cancelled by user.');
       }
     }
 
@@ -304,61 +350,60 @@ export class UPIPayService {
       .update(`${orderId}|${transactionId}|UPIPAY_ZERO_COMMISSION`)
       .digest('hex');
 
-    const [updatedPayment] = typeof prisma.$transaction === 'function'
-      ? await prisma.$transaction([
-          prisma.payment.upsert({
-            where: { appointmentId },
-            create: {
-              appointmentId,
-              userId,
-              amount,
-              currency: 'INR',
-              razorpayOrderId: orderId,
-              razorpayPaymentId: transactionId,
-              razorpaySignature: signature,
-              status: 'SUCCESS',
-            },
-            update: {
-              amount,
-              currency: 'INR',
-              razorpayOrderId: orderId,
-              razorpayPaymentId: transactionId,
-              razorpaySignature: signature,
-              status: 'SUCCESS',
-            },
-          }),
-          prisma.appointment.update({
-            where: { id: appointmentId },
-            data: { status: 'CONFIRMED' },
-          }),
-        ])
-      : [
-          await prisma.payment.upsert({
-            where: { appointmentId },
-            create: {
-              appointmentId,
-              userId,
-              amount,
-              currency: 'INR',
-              razorpayOrderId: orderId,
-              razorpayPaymentId: transactionId,
-              razorpaySignature: signature,
-              status: 'SUCCESS',
-            },
-            update: {
-              amount,
-              currency: 'INR',
-              razorpayOrderId: orderId,
-              razorpayPaymentId: transactionId,
-              razorpaySignature: signature,
-              status: 'SUCCESS',
-            },
-          }),
-          await prisma.appointment.update({
-            where: { id: appointmentId },
-            data: { status: 'CONFIRMED' },
-          }),
-        ];
+    const runVerificationTx = async (tx: any) => {
+      await assertSlotAvailableForConfirmation(tx, appointment);
+
+      // Prevent cross-appointment UTR replay attacks when user supplies a UTR
+      if (utr && typeof tx?.payment?.findFirst === 'function') {
+        const duplicateUtrPayment = await tx.payment.findFirst({
+          where: {
+            appointmentId: { not: appointmentId },
+            razorpayPaymentId: transactionId,
+            status: 'SUCCESS',
+          },
+          select: { id: true },
+        });
+        if (duplicateUtrPayment) {
+          throw new BadRequestError(
+            'This UPI Transaction Reference (UTR) has already been used for another confirmed appointment.'
+          );
+        }
+      }
+
+      const updatedPay = await tx.payment.upsert({
+        where: { appointmentId },
+        create: {
+          appointmentId,
+          userId,
+          amount,
+          currency: 'INR',
+          razorpayOrderId: orderId,
+          razorpayPaymentId: transactionId,
+          razorpaySignature: signature,
+          status: 'SUCCESS',
+        },
+        update: {
+          amount,
+          currency: 'INR',
+          razorpayOrderId: orderId,
+          razorpayPaymentId: transactionId,
+          razorpaySignature: signature,
+          status: 'SUCCESS',
+        },
+      });
+
+      await tx.appointment.update({
+        where: { id: appointmentId },
+        data: { status: 'CONFIRMED' },
+      });
+
+      return updatedPay;
+    };
+
+    const updatedPayment =
+      typeof prisma.$transaction === 'function'
+        ? await prisma.$transaction((tx: any) => runVerificationTx(tx))
+        : await runVerificationTx(prisma);
 
     // Asynchronously dispatch real payment receipt & appointment confirmation emails
     try {

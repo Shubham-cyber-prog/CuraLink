@@ -142,7 +142,14 @@ export class DoctorController {
   async getDoctorAvailability(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const id = String(req.params.id);
-      const date = typeof req.query.date === 'string' ? req.query.date : new Date().toISOString().split('T')[0];
+      const targetTimezone =
+        typeof req.query.timezone === 'string' && isValidIanaTimezone(req.query.timezone)
+          ? req.query.timezone
+          : DEFAULT_APP_TIMEZONE;
+      const date =
+        typeof req.query.date === 'string' && req.query.date.trim()
+          ? req.query.date.trim()
+          : new Date().toLocaleDateString('en-CA', { timeZone: targetTimezone });
 
       // Find doctor profile to resolve user ID
       const doctorProfile = await prisma.doctorProfile.findFirst({
@@ -157,11 +164,6 @@ export class DoctorController {
       }
 
       const doctorUserId = doctorProfile.userId;
-
-      const targetTimezone =
-        typeof req.query.timezone === 'string' && isValidIanaTimezone(req.query.timezone)
-          ? req.query.timezone
-          : DEFAULT_APP_TIMEZONE;
 
       const availability = await doctorScheduleService.getAvailableSlotsForDate(
         doctorUserId,

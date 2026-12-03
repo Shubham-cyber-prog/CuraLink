@@ -49,7 +49,85 @@ export function getApiBase(): string {
   return "http://localhost:5000/api";
 }
 
+export function getApiOrigin(): string {
+  const apiBase = getApiBase();
+  return apiBase.replace(/\/api\/?$/i, "");
+}
+
+/**
+ * Resolve any backend-relative media URL (/uploads/...) against the live API origin
+ * so cross-origin Next.js web/mobile clients never resolve uploads against the Vercel domain.
+ */
+export function resolveMediaUrl(rawUrl?: string | null): string {
+  if (!rawUrl || typeof rawUrl !== "string") return "";
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  if (
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("data:") ||
+    trimmed.startsWith("blob:")
+  ) {
+    return trimmed;
+  }
+  const normalizedPath = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return `${getApiOrigin()}${normalizedPath}`;
+}
+
 export const API_BASE = getApiBase();
+
+const ACCESS_TOKEN_KEY = "curalink_token";
+const REFRESH_TOKEN_KEY = "curalink_refresh_token";
+
+export function getStoredAccessToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(ACCESS_TOKEN_KEY) || sessionStorage.getItem(ACCESS_TOKEN_KEY);
+}
+
+export function getStoredRefreshToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(REFRESH_TOKEN_KEY) || sessionStorage.getItem(REFRESH_TOKEN_KEY);
+}
+
+export function saveAuthTokens(
+  accessToken?: string | null,
+  refreshToken?: string | null,
+  persistent?: boolean
+): void {
+  if (typeof window === "undefined") return;
+  const useLocal =
+    persistent !== undefined ? persistent : Boolean(localStorage.getItem(ACCESS_TOKEN_KEY) || localStorage.getItem(REFRESH_TOKEN_KEY));
+  const target = useLocal ? localStorage : sessionStorage;
+  const other = useLocal ? sessionStorage : localStorage;
+
+  if (accessToken) {
+    target.setItem(ACCESS_TOKEN_KEY, accessToken);
+    other.removeItem(ACCESS_TOKEN_KEY);
+  }
+  if (refreshToken) {
+    target.setItem(REFRESH_TOKEN_KEY, refreshToken);
+    other.removeItem(REFRESH_TOKEN_KEY);
+  }
+  invalidateCachedCurrentUser();
+}
+
+export function clearAuthTokens(): void {
+  if (typeof window !== "undefined") {
+    localStorage.removeItem(ACCESS_TOKEN_KEY);
+    sessionStorage.removeItem(ACCESS_TOKEN_KEY);
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
+    sessionStorage.removeItem(REFRESH_TOKEN_KEY);
+  }
+  invalidateCachedCurrentUser();
+}
+
+let cachedMeValue: { user: any; expiresAt: number } | null = null;
+let cachedMePromise: Promise<any> | null = null;
+
+export function invalidateCachedCurrentUser(): void {
+  cachedMeValue = null;
+  cachedMePromise = null;
+}
 
 export function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
@@ -112,6 +190,7 @@ export async function getCsrfToken(forceFresh = false): Promise<string> {
 interface RequestOptions extends RequestInit {
   params?: Record<string, string | number | boolean | undefined>;
   _isRetry?: boolean;
+  _isAuthRetry?: boolean;
 }
 
 export interface ApiResponse<T = any> {
@@ -119,6 +198,52 @@ export interface ApiResponse<T = any> {
   message?: string;
   data?: T;
   [key: string]: any;
+}
+
+let refreshInFlight: Promise<string | null> | null = null;
+
+export async function refreshAccessToken(): Promise<string | null> {
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    try {
+      const storedRefresh = getStoredRefreshToken();
+      const apiBase = getApiBase();
+      const csrfToken = await getCsrfToken().catch(() => "");
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+
+      const res = await fetch(`${apiBase}/auth/refresh`, {
+        method: "POST",
+        headers,
+        credentials: "include",
+        body: JSON.stringify(storedRefresh ? { refreshToken: storedRefresh } : {}),
+      });
+
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          clearAuthTokens();
+        }
+        return null;
+      }
+
+      const json = await res.json().catch(() => null);
+      const nextToken = json?.data?.token || json?.data?.accessToken || null;
+      const nextRefresh = json?.data?.refreshToken || null;
+      if (nextToken) {
+        saveAuthTokens(nextToken, nextRefresh);
+      }
+      return nextToken;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
 }
 
 async function request<T = any>(endpoint: string, options: RequestOptions = {}): Promise<ApiResponse<T>> {
@@ -144,11 +269,9 @@ async function request<T = any>(endpoint: string, options: RequestOptions = {}):
   }
 
   // Attach Bearer token from localStorage/sessionStorage if available
-  if (typeof window !== "undefined") {
-    const token = localStorage.getItem("curalink_token") || sessionStorage.getItem("curalink_token");
-    if (token && !headers.has("Authorization")) {
-      headers.set("Authorization", `Bearer ${token}`);
-    }
+  const token = getStoredAccessToken();
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
   }
 
   // Double-submit CSRF protection for mutating requests
@@ -190,6 +313,26 @@ async function request<T = any>(endpoint: string, options: RequestOptions = {}):
     }
   }
 
+  // Auto-refresh expired access token once and retry original request (handles cross-origin 15m JWT expiry cleanly)
+  const isAuthEndpoint =
+    cleanEndpoint.startsWith("/auth/login") ||
+    cleanEndpoint.startsWith("/auth/register") ||
+    cleanEndpoint.startsWith("/auth/refresh") ||
+    cleanEndpoint.startsWith("/auth/google");
+  if (response.status === 401 && !options._isAuthRetry && !isAuthEndpoint) {
+    const freshAccess = await refreshAccessToken();
+    if (freshAccess) {
+      headers.set("Authorization", `Bearer ${freshAccess}`);
+    }
+    if (freshAccess || getStoredRefreshToken()) {
+      return request<T>(endpoint, {
+        ...options,
+        headers,
+        _isAuthRetry: true,
+      });
+    }
+  }
+
   if (!response.ok) {
     const errorMsg = data?.message || `HTTP ${response.status}: Request failed`;
     const error: any = new Error(errorMsg);
@@ -198,7 +341,40 @@ async function request<T = any>(endpoint: string, options: RequestOptions = {}):
     throw error;
   }
 
+  // Invalidate /auth/me cache whenever user mutates their own profile or avatar
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && cleanEndpoint.startsWith("/auth/")) {
+    invalidateCachedCurrentUser();
+  }
+
   return data;
+}
+
+export async function getCachedCurrentUser(forceRefresh = false): Promise<any> {
+  const now = Date.now();
+  if (!forceRefresh && cachedMeValue && cachedMeValue.expiresAt > now) {
+    return cachedMeValue.user;
+  }
+  if (!forceRefresh && cachedMePromise) {
+    return cachedMePromise;
+  }
+
+  cachedMePromise = (async () => {
+    try {
+      const res = await request<{ user?: any; token?: string }>("/auth/me", { method: "GET" });
+      if (res?.data?.token) {
+        saveAuthTokens(res.data.token);
+      }
+      const user = res?.data?.user || null;
+      if (user) {
+        cachedMeValue = { user, expiresAt: Date.now() + 20_000 };
+      }
+      return user;
+    } finally {
+      cachedMePromise = null;
+    }
+  })();
+
+  return cachedMePromise;
 }
 
 export const api = {

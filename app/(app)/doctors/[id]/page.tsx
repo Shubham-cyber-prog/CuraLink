@@ -12,7 +12,7 @@ import { Doctor } from "@/types/doctor";
 import { ReviewCard } from "@/components/doctors/ReviewCard";
 import { QualificationList } from "@/components/doctors/QualificationList";
 import { AvailabilitySlotPicker } from "@/components/doctors/AvailabilitySlotPicker";
-import { getApiBase } from "@/lib/api";
+import { getApiBase, resolveMediaUrl } from "@/lib/api";
 
 export default function DoctorProfilePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -118,9 +118,9 @@ export default function DoctorProfilePage({ params }: { params: Promise<{ id: st
 
         {/* Profile Header */}
         <motion.div initial="hidden" animate="visible" variants={variants.container} className="flex flex-col gap-6 sm:flex-row">
-          <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-2xl bg-teal-50 text-teal-600 ring-1 ring-teal-100 sm:h-32 sm:w-32">
+          <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-2xl bg-teal-50 text-teal-600 ring-1 ring-teal-100 sm:h-32 sm:w-32 overflow-hidden">
             {doctor.photoUrl ? (
-              <Image src={doctor.photoUrl} alt={doctor.name} width={128} height={128} unoptimized className="h-full w-full rounded-2xl object-cover" />
+              <Image src={resolveMediaUrl(doctor.photoUrl)} alt={doctor.name} width={128} height={128} unoptimized className="h-full w-full rounded-2xl object-cover" />
             ) : (
               <User className="h-12 w-12" />
             )}

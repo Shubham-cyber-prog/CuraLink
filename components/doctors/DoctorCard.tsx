@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Doctor } from "@/types/doctor";
+import { resolveMediaUrl } from "@/lib/api";
 
 interface DoctorCardProps {
   doctor: Doctor;
@@ -59,7 +60,7 @@ export function DoctorCard({ doctor, userCity = "India" }: DoctorCardProps) {
           >
             {doctor.photoUrl && !imgFailed ? (
               <img
-                src={doctor.photoUrl}
+                src={resolveMediaUrl(doctor.photoUrl)}
                 alt={displayName}
                 onError={() => setImgFailed(true)}
                 className="h-full w-full object-cover"

@@ -14,7 +14,12 @@ import { Platform } from 'react-native';
  */
 
 const DEFAULT_PORT = '5000';
-const DEFAULT_PROD_URL = 'https://curalink-056t.onrender.com/api';
+const DEFAULT_PROD_URL = 'https://curalink-backend-api.onrender.com/api';
+
+function normalizeApiBaseUrl(rawUrl: string): string {
+  const cleaned = rawUrl.trim().replace(/\/+$/, '').replace(/(\/api)+$/i, '');
+  return cleaned ? `${cleaned}/api` : DEFAULT_PROD_URL;
+}
 
 function extractHostIp(): string | null {
   try {
@@ -42,9 +47,12 @@ function extractHostIp(): string | null {
 }
 
 export function getApiBaseUrl(): string {
-  // 1. Production Mode: Always uses EXPO_PUBLIC_API_URL or production domain
+  // 1. Explicit EXPO_PUBLIC_API_URL takes top precedence in production builds
+  const envUrl = process.env.EXPO_PUBLIC_API_URL;
   if (!__DEV__) {
-    return process.env.EXPO_PUBLIC_API_URL || DEFAULT_PROD_URL;
+    return typeof envUrl === 'string' && envUrl.trim().length > 0
+      ? normalizeApiBaseUrl(envUrl)
+      : DEFAULT_PROD_URL;
   }
 
   // 2. Dynamic runtime LAN IP Auto-detection from Expo (phone connects to laptop Metro bundler)
@@ -54,9 +62,8 @@ export function getApiBaseUrl(): string {
   }
 
   // 3. Explicit environment variable check (if set and not localhost/127.0.0.1)
-  const envUrl = process.env.EXPO_PUBLIC_API_URL;
-  if (envUrl && !envUrl.includes('localhost') && !envUrl.includes('127.0.0.1')) {
-    return envUrl.endsWith('/api') ? envUrl : `${envUrl.replace(/\/$/, '')}/api`;
+  if (typeof envUrl === 'string' && envUrl.trim().length > 0 && !envUrl.includes('localhost') && !envUrl.includes('127.0.0.1')) {
+    return normalizeApiBaseUrl(envUrl);
   }
 
   // 4. Android Emulator loopback fallback
@@ -65,8 +72,10 @@ export function getApiBaseUrl(): string {
   }
 
   // 5. iOS Simulator or default fallback
-  return envUrl || `http://localhost:${DEFAULT_PORT}/api`;
+  return envUrl ? normalizeApiBaseUrl(envUrl) : `http://localhost:${DEFAULT_PORT}/api`;
 }
+
+export const getApiBase = getApiBaseUrl;
 
 export function getHealthCheckUrl(): string {
   const baseUrl = getApiBaseUrl();

@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   RefreshControl,
   TouchableOpacity,
+  Image,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import {
@@ -32,11 +33,14 @@ import { LocationPickerModal } from '../../components/LocationPickerModal';
 import { useTheme } from '../../lib/theme-context';
 import { useLocation } from '../../lib/location-context';
 import { api } from '../../lib/api';
+import { resolveMediaUrl } from '../../lib/api-config';
+import { formatNextAvailableIST } from '../../lib/date-time';
 
 export interface MobileDoctor {
   id: string;
   name: string;
   specialty: string;
+  photoUrl?: string | null;
   rating: number;
   reviewCount: number;
   experience: string;
@@ -88,12 +92,11 @@ export default function DoctorsTabScreen() {
       id: d.id || d.userId,
       name: rawName.startsWith('Dr.') ? rawName : `Dr. ${rawName}`,
       specialty: d.specialization || d.specialty || 'General Practice',
+      photoUrl: resolveMediaUrl(d.photoUrl || d.avatarUrl),
       rating: typeof d.rating === 'number' && d.rating > 0 ? d.rating : 0,
       reviewCount: typeof d.reviewCount === 'number' ? d.reviewCount : 0,
       experience: d.experience || `${d.experienceYears || 5}+ yrs exp`,
-      nextAvailable: d.nextAvailableDate
-        ? `${d.nextAvailableDate}, ${d.nextAvailableTime || '10:30 AM'}`
-        : 'Today, 10:30 AM',
+      nextAvailable: formatNextAvailableIST(d),
       fee: d.consultationFee || 500,
       videoAvailable: modes.includes('VIDEO') || Boolean(d.videoConsultation ?? true),
       inPersonAvailable: modes.includes('IN_PERSON') || Boolean(d.inPersonConsultation ?? true),
@@ -330,8 +333,12 @@ export default function DoctorsTabScreen() {
               <MotionView key={doc.id} delay={Math.min(idx * 45, 220)}>
                 <Card className="p-4 space-y-3 border border-[#E2E8F0] dark:border-[#163656]">
                   <View className="flex-row items-start gap-3.5">
-                    <View className="h-14 w-14 items-center justify-center rounded-2xl bg-[#006D77]">
-                      <Text className="font-inter-bold text-lg text-white">{initial}</Text>
+                    <View className="h-14 w-14 items-center justify-center rounded-2xl bg-[#006D77] overflow-hidden">
+                      {doc.photoUrl ? (
+                        <Image source={{ uri: doc.photoUrl }} className="h-full w-full" resizeMode="cover" />
+                      ) : (
+                        <Text className="font-inter-bold text-lg text-white">{initial}</Text>
+                      )}
                     </View>
 
                     <View className="flex-1">
@@ -420,6 +427,7 @@ export default function DoctorsTabScreen() {
                           reviewCount: String(doc.reviewCount),
                           hospitalName: doc.hospitalName,
                           clinicAddress: doc.clinicAddress,
+                          photoUrl: doc.photoUrl || '',
                         },
                       })
                     }

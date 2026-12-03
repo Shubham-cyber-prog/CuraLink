@@ -241,11 +241,11 @@ export class DoctorScheduleService {
         return appt.time.toLowerCase() === slot.toLowerCase();
       });
 
-      const isPastToday = date === todayIst && slotStartUtc.getTime() < nowMs + 5 * 60 * 1000;
+      const isPastSlot = slotStartUtc.getTime() < nowMs + 5 * 60 * 1000;
 
       if (isBooked) {
         bookedSlots.push(slot);
-      } else if (!isPastToday) {
+      } else if (!isPastSlot) {
         availableSlots.push(slot);
       }
     }
@@ -261,19 +261,40 @@ export class DoctorScheduleService {
   }
 
   /**
-   * Build upcoming multi-day availability calendar for doctor cards and booking flow
+   * Filter an array of slot strings (e.g. "09:00 AM") for a YYYY-MM-DD date,
+   * removing any slot whose start timestamp has already passed (+ lead buffer) using pure UTC math.
+   */
+  filterUpcomingSlots(
+    date: string,
+    slots: string[],
+    timezone: string = DEFAULT_APP_TIMEZONE,
+    nowMs: number = Date.now(),
+    leadMinutes: number = 5
+  ): string[] {
+    const cutoffMs = nowMs + leadMinutes * 60 * 1000;
+    return slots.filter((slot) => {
+      const slotStartUtc = zonedTimeToUtc(date, slot, timezone);
+      if (!slotStartUtc) return false;
+      return slotStartUtc.getTime() >= cutoffMs;
+    });
+  }
+
+  /**
+   * Build upcoming multi-day availability calendar for doctor cards and booking flow,
+   * strictly excluding elapsed slots in Asia/Kolkata (IST).
    */
   buildUpcomingScheduleSummary(bio: string | null | undefined, daysAhead = 7): Array<{ date: string; slots: string[] }> {
     const config = this.parseScheduleConfig(bio);
     const result: Array<{ date: string; slots: string[] }> = [];
-    const now = new Date();
+    const nowMs = Date.now();
 
-    for (let i = 0; i < daysAhead + 7 && result.length < daysAhead; i++) {
-      const d = new Date(now.getTime() + i * 86400000);
-      const dateStr = d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-      const slots = this.generateConfiguredSlotsForDate(config, dateStr);
-      if (slots.length > 0) {
-        result.push({ date: dateStr, slots });
+    for (let i = 0; i < daysAhead + 10 && result.length < daysAhead; i++) {
+      const d = new Date(nowMs + i * 86400000);
+      const dateStr = d.toLocaleDateString('en-CA', { timeZone: DEFAULT_APP_TIMEZONE });
+      const configuredSlots = this.generateConfiguredSlotsForDate(config, dateStr);
+      const openSlots = this.filterUpcomingSlots(dateStr, configuredSlots, DEFAULT_APP_TIMEZONE, nowMs, 5);
+      if (openSlots.length > 0) {
+        result.push({ date: dateStr, slots: openSlots });
       }
     }
 

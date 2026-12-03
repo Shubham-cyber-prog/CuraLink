@@ -201,6 +201,37 @@ export class DoctorVerificationService {
     };
   }
 
+  private pruneElapsedAvailability<T extends Record<string, any>>(formattedDoctor: T): T {
+    if (!formattedDoctor || !Array.isArray(formattedDoctor.availabilitySlots)) {
+      return formattedDoctor;
+    }
+
+    const nowMs = Date.now();
+    const todayIst = new Date(nowMs).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+    const filteredDays = formattedDoctor.availabilitySlots
+      .map((day: { date: string; slots: string[] }) => ({
+        date: day.date,
+        slots: doctorScheduleService.filterUpcomingSlots(
+          day.date,
+          Array.isArray(day.slots) ? day.slots : [],
+          'Asia/Kolkata',
+          nowMs,
+          5
+        ),
+      }))
+      .filter((day: { date: string; slots: string[] }) => day.slots.length > 0);
+
+    const nextDay = filteredDays[0];
+    return {
+      ...formattedDoctor,
+      availabilitySlots: filteredDays,
+      availability: nextDay?.date === todayIst ? ('today' as const) : ('later' as const),
+      nextAvailableDate: nextDay?.date || 'Next Available',
+      nextAvailableTime: nextDay?.slots?.[0] || 'Check Calendar',
+    };
+  }
+
   /**
    * Get public verified doctors with optional city, specialty, and pagination filter
    * Protected with Singleflight promise coalescing to eliminate cache stampedes.
@@ -213,7 +244,7 @@ export class DoctorVerificationService {
     const limit = Math.min(100, Math.max(1, filters?.limit || 50));
     const cacheKey = `verified:${cleanCity}:${cleanSpec}:${cleanMode}:${page}:${limit}`;
 
-    return doctorsCache.getOrFetch<any[]>(cacheKey, async () => {
+    const cachedDoctors = await doctorsCache.getOrFetch<any[]>(cacheKey, async () => {
       const where: any = { verificationStatus: 'APPROVED' };
 
       if (cleanCity !== 'all') {
@@ -262,6 +293,9 @@ export class DoctorVerificationService {
 
       return doctors.map((doc) => this.formatDoctor(doc));
     }, 60 * 1000);
+
+    // Strip any slot that elapsed while cached in memory
+    return cachedDoctors.map((doc) => this.pruneElapsedAvailability(doc));
   }
 
   /**
@@ -358,6 +392,7 @@ export class DoctorVerificationService {
             id: true,
             name: true,
             email: true,
+            avatarUrl: true,
             reviewsReceived: {
               select: {
                 id: true,
@@ -376,7 +411,7 @@ export class DoctorVerificationService {
     });
 
     if (!doctor) return null;
-    return this.formatDoctor(doctor);
+    return this.pruneElapsedAvailability(this.formatDoctor(doctor));
   }
 
   /**
@@ -390,7 +425,7 @@ export class DoctorVerificationService {
       where: { userId },
       include: {
         user: {
-          select: { id: true, name: true, email: true, phone: true },
+          select: { id: true, name: true, email: true, phone: true, avatarUrl: true },
         },
       },
     });

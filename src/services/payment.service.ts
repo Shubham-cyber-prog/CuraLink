@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { prisma } from '../lib/prisma';
 import { getPaymentSigningSecret, getRazorpayCredentials } from '../config/env';
 import { BadRequestError, NotFoundError, ServiceUnavailableError } from '../utils/errors';
+import { assertSlotAvailableForConfirmation } from '../utils/appointment-lock';
 import { CreateOrderInput, VerifyPaymentInput } from '../validators/payment.validator';
 import { doctorPayoutService } from './doctor-payout.service';
 
@@ -186,6 +187,7 @@ export class PaymentService {
             user: { select: { name: true } },
           },
         },
+        payment: true,
       },
     });
 
@@ -199,6 +201,49 @@ export class PaymentService {
 
     if (appointment.status?.toUpperCase() === 'CANCELLED') {
       throw new BadRequestError('Cannot pay for a cancelled appointment.');
+    }
+
+    // Idempotent guard: do not regenerate order/payment/signature when already paid & confirmed
+    const existingPayment = (appointment as any).payment;
+    if (appointment.status === 'CONFIRMED' && existingPayment?.status === 'SUCCESS') {
+      const existingOrderId = existingPayment.razorpayOrderId || `cl_${appointment.id.slice(-8)}`;
+      const docProfile = appointment.doctor;
+      const pSettings = doctorPayoutService.parsePayoutConfig(
+        docProfile?.bio,
+        existingPayment.amount ?? docProfile?.consultationFee ?? 500,
+        docProfile?.city || 'New Delhi'
+      );
+      const doctorRawName = docProfile?.user?.name || 'Verified Specialist';
+      const doctorName = doctorRawName.startsWith('Dr.') ? doctorRawName : `Dr. ${doctorRawName}`;
+      return {
+        payment: existingPayment,
+        appointment,
+        receipt: {
+          transactionId: existingPayment.razorpayPaymentId || existingOrderId,
+          orderId: existingOrderId,
+          invoiceNumber: `INV-${new Date().getFullYear()}-${existingOrderId.replace(/[^a-zA-Z0-9]/g, '').slice(-8)}`,
+          amount: existingPayment.amount ?? docProfile?.consultationFee ?? 500,
+          currency: existingPayment.currency || 'INR',
+          method: input.method,
+          methodDetail:
+            input.method === 'UPI'
+              ? `${input.upiId || 'UPI'} (Zero-Commission UPIPay)`
+              : input.method === 'CARD'
+              ? `Card ending •••• ${input.cardLast4 || '4242'}`
+              : input.bankName || 'Net Banking',
+          doctorName,
+          doctorSpecialty: docProfile?.specialization || 'Consultant Specialist',
+          medicalLicenseNumber: docProfile?.medicalLicenseNumber || 'NMC-TELEHEALTH-VERIFIED',
+          hospitalName: pSettings.hospitalName || 'CuraLink Healthcare Network',
+          clinicAddress: pSettings.clinicAddress || docProfile?.city || 'New Delhi',
+          patientName: appointment.user?.name || 'Valued Patient',
+          patientEmail: appointment.user?.email || '',
+          consultationType: appointment.roomUrl ? 'Encrypted Video Telehealth Consultation' : 'Clinical Medical Consultation',
+          date: appointment.date,
+          time: appointment.time,
+          paidAt: existingPayment.updatedAt?.toISOString?.() || new Date().toISOString(),
+        },
+      };
     }
 
     if (input.method === 'UPI' && input.upiId && !/^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/.test(input.upiId)) {
@@ -217,8 +262,10 @@ export class PaymentService {
       .update(`${razorpayOrderId}|${razorpayPaymentId}`)
       .digest('hex');
 
-    const [payment, updatedAppointment] = await prisma.$transaction([
-      prisma.payment.upsert({
+    const [payment, updatedAppointment] = await prisma.$transaction(async (tx) => {
+      await assertSlotAvailableForConfirmation(tx, appointment);
+
+      const savedPayment = await tx.payment.upsert({
         where: { appointmentId: appointment.id },
         create: {
           appointmentId: appointment.id,
@@ -238,12 +285,15 @@ export class PaymentService {
           razorpaySignature,
           status: 'SUCCESS',
         },
-      }),
-      prisma.appointment.update({
+      });
+
+      const savedAppointment = await tx.appointment.update({
         where: { id: appointment.id },
         data: { status: 'CONFIRMED' },
-      }),
-    ]);
+      });
+
+      return [savedPayment, savedAppointment] as const;
+    });
 
     // Asynchronously dispatch real payment receipt & appointment confirmation emails
     try {

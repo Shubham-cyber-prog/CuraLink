@@ -160,14 +160,16 @@ async function request<T>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  // 10s request timeout controller
+  // 28s request timeout controller (resilient to backend cold starts on cellular networks)
+  const method = (options.method || 'GET').toUpperCase();
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000);
+  const timeoutId = setTimeout(() => controller.abort(), 28000);
 
   let response: Response;
   try {
     response = await fetch(url, {
       ...options,
+      method,
       headers,
       signal: options.signal || controller.signal,
     });
@@ -175,9 +177,13 @@ async function request<T>(
     notifyNetworkStatus(true, url);
   } catch (err: unknown) {
     clearTimeout(timeoutId);
+    // Automatically retry idempotent GET reads once on transient cold-start/network failure
+    if (method === 'GET' && !isRetry) {
+      return request<T>(endpoint, options, true);
+    }
     notifyNetworkStatus(false, url);
     throw new NetworkError(
-      `Can't reach server at ${baseUrl}. Ensure backend is running and device is on the same network.`,
+      `Unable to reach server at ${baseUrl}. Please check your internet connection and retry.`,
       baseUrl
     );
   }
@@ -215,6 +221,15 @@ async function request<T>(
   }
 
   return responseData as ApiResponse<T>;
+}
+
+export function warmUpServer(): void {
+  const healthUrl = getHealthCheckUrl();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  fetch(healthUrl, { method: 'GET', signal: controller.signal })
+    .catch(() => {})
+    .finally(() => clearTimeout(timer));
 }
 
 export const api = {

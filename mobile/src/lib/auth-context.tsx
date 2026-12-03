@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { View, Text, Modal, Linking, Pressable } from 'react-native';
 import { useRouter, useSegments, useRootNavigationState } from 'expo-router';
 import { ShieldAlert, ExternalLink, LogOut, Fingerprint } from 'lucide-react-native';
-import { api, subscribeSessionExpired } from './api';
+import { api, subscribeSessionExpired, warmUpServer } from './api';
 import { saveTokens, getToken, getRefreshToken, removeToken } from './secure-store';
 import {
   authenticateWithBiometrics,
@@ -77,8 +77,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // ── Bootstrap: check for existing token on mount ──
+  // ── Bootstrap: wake backend early and check for existing token on mount ──
   useEffect(() => {
+    warmUpServer();
     async function bootstrap() {
       try {
         const storedToken = await getToken();
@@ -448,7 +449,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             <View className="w-full max-w-[320px] space-y-3">
               <Pressable
                 onPress={() => {
-                  Linking.openURL('https://curalink-056t.onrender.com/admin').catch(() => null);
+                  const webOrigin = process.env.EXPO_PUBLIC_WEB_URL || 'https://cura-link-ten.vercel.app';
+                  Linking.openURL(`${webOrigin.replace(/\/+$/, '')}/admin-dashboard`).catch(() => null);
                 }}
                 className="w-full flex-row items-center justify-center gap-2 bg-teal-600 active:bg-teal-700 py-3.5 rounded-xl shadow-sm"
               >

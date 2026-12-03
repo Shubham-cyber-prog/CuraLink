@@ -39,11 +39,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../lib/theme-context';
 import { useAuth } from '../lib/auth-context';
 import { api } from '../lib/api';
+import { resolveMediaUrl } from '../lib/api-config';
+import { filterFutureSlotsIST } from '../lib/date-time';
 
 interface BookingDoctor {
   id: string;
   name: string;
   specialty: string;
+  photoUrl?: string | null;
   rating: number;
   reviews: number;
   fee: number;
@@ -120,6 +123,7 @@ export default function DoctorBookingScreen() {
     reviewCount?: string;
     hospitalName?: string;
     clinicAddress?: string;
+    photoUrl?: string;
   }>();
   const insets = useSafeAreaInsets();
   const { isDark } = useTheme();
@@ -226,6 +230,7 @@ export default function DoctorBookingScreen() {
         reviews: params.reviewCount ? parseInt(params.reviewCount, 10) : 0,
         hospitalName: params.hospitalName || 'CuraLink Clinic Partner',
         clinicAddress: params.clinicAddress || 'Online Video / Partner Clinic',
+        photoUrl: resolveMediaUrl(params.photoUrl),
       });
     }
   }, [params]);
@@ -247,6 +252,7 @@ export default function DoctorBookingScreen() {
               fee: d.consultationFee || 500,
               hospitalName: d.hospitalName || d.hospital || (d.city ? `Partner Clinic, ${d.city}` : 'CuraLink Clinic Partner'),
               clinicAddress: d.clinicAddress || (d.city ? `${d.city}` : 'Online Telehealth'),
+              photoUrl: resolveMediaUrl(d.photoUrl || d.avatarUrl),
               payoutUpiId: d.payoutUpiId,
               hasCustomQr: Boolean(d.hasCustomQr),
             };
@@ -277,9 +283,12 @@ export default function DoctorBookingScreen() {
       );
       if (res?.success && res.data) {
         const d = res.data;
-        const slots = Array.isArray(d.slots) ? d.slots : [];
+        const rawSlots = Array.isArray(d.slots) ? d.slots : [];
+        const rawAllSlots = Array.isArray(d.allSlots) ? d.allSlots : rawSlots;
+        const slots = filterFutureSlotsIST(dateIso, rawSlots);
+        const allSlots = filterFutureSlotsIST(dateIso, rawAllSlots);
 
-        // If Today has zero remaining open slots (e.g. evening), automatically jump to first open upcoming date
+        // If Today has zero remaining open slots (e.g. afternoon/evening), automatically jump to first open upcoming date
         if (
           selectedDateIdx === 0 &&
           slots.length === 0 &&
@@ -295,7 +304,11 @@ export default function DoctorBookingScreen() {
                 `/doctors/${docId}/availability?date=${encodeURIComponent(nextIso)}&timezone=Asia/Kolkata`
               )
               .catch(() => null);
-            if (probe?.success && Array.isArray(probe.data?.slots) && probe.data.slots.length > 0) {
+            const probeFutureSlots = filterFutureSlotsIST(
+              nextIso,
+              Array.isArray(probe?.data?.slots) ? probe.data.slots : []
+            );
+            if (probe?.success && probeFutureSlots.length > 0) {
               setSelectedDateIdx(idx);
               return;
             }
@@ -304,7 +317,7 @@ export default function DoctorBookingScreen() {
 
         setDayAvailability({
           slots,
-          allSlots: Array.isArray(d.allSlots) ? d.allSlots : slots,
+          allSlots,
           bookedSlots: Array.isArray(d.bookedSlots) ? d.bookedSlots : [],
           slotDurationMinutes: d.slotDurationMinutes || 30,
           isBlockedOrClosed: Boolean(d.isBlockedOrClosed),
@@ -324,6 +337,13 @@ export default function DoctorBookingScreen() {
   useEffect(() => {
     loadDateAvailability();
   }, [loadDateAvailability]);
+
+  // Clear pending reservation and QR scanner whenever doctor/date/time/mode changes
+  useEffect(() => {
+    setPendingAppt(null);
+    setQrDetails(null);
+    setBookingError(null);
+  }, [selectedDoctor?.id, selectedDateIdx, selectedTime, consultationMode]);
 
   // Create or reuse pending appointment cleanly (eliminating duplicate collision errors)
   const ensureAppointmentCreated = async (): Promise<string> => {
@@ -381,11 +401,11 @@ export default function DoctorBookingScreen() {
   };
 
   // Load Dynamic UPI QR or Doctor's Uploaded Scanner QR
-  const handleLoadUpiQr = async () => {
+  const handleLoadUpiQr = async (existingApptId?: string) => {
     setBookingError(null);
     setLoadingQr(true);
     try {
-      const apptId = await ensureAppointmentCreated();
+      const apptId = existingApptId || (await ensureAppointmentCreated());
       const res = await api.post<UPIQRPayload>('/payments/upipay/create-qr', {
         appointmentId: apptId,
       });
@@ -445,6 +465,12 @@ export default function DoctorBookingScreen() {
       const appointmentId = await ensureAppointmentCreated();
 
       if (paymentMethod === 'UPI') {
+        if (!qrDetails) {
+          setIsBooking(false);
+          await handleLoadUpiQr(appointmentId);
+          return;
+        }
+
         const verifyRes = await api.post<any>('/payments/upipay/verify', {
           appointmentId,
           utr: utrRef.trim() || undefined,
@@ -499,6 +525,15 @@ export default function DoctorBookingScreen() {
     } catch (err: any) {
       const errMsg = err?.message || 'Could not complete checkout. Please check slot availability or retry.';
       setBookingError(errMsg);
+      if (
+        errMsg.toLowerCase().includes('booked') ||
+        errMsg.toLowerCase().includes('passed') ||
+        errMsg.toLowerCase().includes('available')
+      ) {
+        setPendingAppt(null);
+        setQrDetails(null);
+        loadDateAvailability();
+      }
       Alert.alert('Booking / Payment Notice', errMsg);
     } finally {
       setIsBooking(false);
@@ -513,7 +548,7 @@ export default function DoctorBookingScreen() {
   if (selectedDoctor) {
     const initial = selectedDoctor.name.replace(/^Dr\.?\s*/i, '').charAt(0).toUpperCase();
     const chosenDateObj = upcomingDates[selectedDateIdx];
-    const openSlots = dayAvailability?.slots || [];
+    const openSlots = filterFutureSlotsIST(chosenDateObj?.iso, dayAvailability?.slots || []);
 
     return (
       <View className="flex-1 bg-[#F6F8F9] dark:bg-[#071320]">
@@ -535,8 +570,12 @@ export default function DoctorBookingScreen() {
           {/* Doctor Info Card */}
           <MotionView delay={30}>
             <Card className="flex-row items-center gap-4 border border-[#E2E8F0] dark:border-[#163656]">
-              <View className="h-16 w-16 items-center justify-center rounded-2xl bg-[#006D77] shadow-sm">
-                <Text className="font-inter-bold text-2xl text-white">{initial}</Text>
+              <View className="h-16 w-16 items-center justify-center rounded-2xl bg-[#006D77] shadow-sm overflow-hidden">
+                {selectedDoctor.photoUrl ? (
+                  <Image source={{ uri: selectedDoctor.photoUrl }} className="h-full w-full" resizeMode="cover" />
+                ) : (
+                  <Text className="font-inter-bold text-2xl text-white">{initial}</Text>
+                )}
               </View>
               <View className="flex-1">
                 <View className="flex-row items-center gap-1.5">

@@ -87,9 +87,17 @@ const envSchema = z.object({
   // Real SMS Notifications (MSG91/Twilio)
   SMS_API_KEY: z.string().optional(),
 
-  // Medical Records File Storage (S3/Cloudinary)
+  // Medical Records & Profile Photo Storage (Cloudinary / S3)
+  CLOUDINARY_CLOUD_NAME: optionalNonEmptyString(),
+  CLOUDINARY_API_KEY: optionalNonEmptyString(),
+  CLOUDINARY_API_SECRET: optionalNonEmptyString(),
   STORAGE_API_KEY: z.string().optional(),
   STORAGE_BUCKET_NAME: z.string().optional(),
+
+  // WebRTC NAT Traversal (Optional TURN Relay for Cellular / Strict Firewalls)
+  TURN_URLS: optionalNonEmptyString(),
+  TURN_USERNAME: optionalNonEmptyString(),
+  TURN_CREDENTIAL: optionalNonEmptyString(),
 
   // Location/Geocoding (Google Maps)
   GEOCODING_API_KEY: z.string().optional(),

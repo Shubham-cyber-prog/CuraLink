@@ -139,6 +139,7 @@ export class ConsultationController {
         appointmentId,
         {
           type: String(type),
+          peerId,
           fromPeerId: peerId,
           fromName: access.displayName,
           fromRole: role,

@@ -59,6 +59,7 @@ interface HomeDoctor {
   id: string;
   name: string;
   specialty: string;
+  photoUrl?: string | null;
   rating: number;
   reviewCount: number;
   city: string;
@@ -134,6 +135,7 @@ export default function HomeScreen() {
             id: d.id || d.userId,
             name: rawName.startsWith('Dr.') ? rawName : `Dr. ${rawName}`,
             specialty: d.specialization || d.specialty || 'General Practice',
+            photoUrl: resolveMediaUrl(d.photoUrl || d.avatarUrl),
             rating: typeof d.rating === 'number' && d.rating > 0 ? d.rating : 0,
             reviewCount: typeof d.reviewCount === 'number' ? d.reviewCount : 0,
             city: d.city || 'Online Video',
@@ -651,14 +653,19 @@ export default function HomeScreen() {
                           fee: String(doc.fee),
                           rating: String(doc.rating),
                           reviewCount: String(doc.reviewCount),
+                          photoUrl: doc.photoUrl || '',
                         },
                       })
                     }
                     className="w-64 rounded-2xl border border-[#E2E8F0] dark:border-[#163656] bg-white dark:bg-[#0B1F33] p-4"
                   >
                     <View className="flex-row items-center gap-3 mb-3">
-                      <View className="h-12 w-12 items-center justify-center rounded-2xl bg-[#006D77]">
-                        <Text className="font-inter-bold text-lg text-white">{initial}</Text>
+                      <View className="h-12 w-12 items-center justify-center rounded-2xl bg-[#006D77] overflow-hidden">
+                        {doc.photoUrl ? (
+                          <Image source={{ uri: doc.photoUrl }} className="h-full w-full" resizeMode="cover" />
+                        ) : (
+                          <Text className="font-inter-bold text-lg text-white">{initial}</Text>
+                        )}
                       </View>
                       <View className="flex-1">
                         <View className="flex-row items-center gap-1">

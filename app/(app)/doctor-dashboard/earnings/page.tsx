@@ -198,12 +198,21 @@ export default function DoctorEarningsPage() {
     }
   }, []);
 
-  // Real-time polling every 12 seconds so whenever someone sends money, the earnings fetch automatically!
+  // Visibility-aware polling every 15 seconds for updated earnings
   useEffect(() => {
     const timer = setInterval(() => {
-      fetchEarnings(period, true);
-    }, 12000);
-    return () => clearInterval(timer);
+      if (typeof document === "undefined" || !document.hidden) {
+        fetchEarnings(period, true);
+      }
+    }, 15000);
+    const onVisible = () => {
+      if (!document.hidden) fetchEarnings(period, true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [period, fetchEarnings]);
 
   const handleRefresh = () => {

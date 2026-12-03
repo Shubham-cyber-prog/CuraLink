@@ -12,6 +12,7 @@ import {
   Image,
   Modal,
   Alert,
+  AppState,
 } from 'react-native';
 import {
   Send,
@@ -30,6 +31,8 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MotionView, MotionPressable } from '../components/Motion';
 import { useTheme } from '../lib/theme-context';
 import { api } from '../lib/api';
+import { resolveMediaUrl } from '../lib/api-config';
+import { MobileMessagesWsClient, MobileMessagesWsStatus } from '../lib/messages-ws';
 import {
   MedicalAttachment,
   SAMPLE_MEDICAL_ATTACHMENTS,
@@ -48,6 +51,7 @@ interface MessageItem {
 interface ConversationSummary {
   appointmentId: string;
   contactName: string;
+  contactAvatar?: string;
 }
 
 export default function ChatScreen() {
@@ -62,16 +66,25 @@ export default function ChatScreen() {
 
   const [activeApptId, setActiveApptId] = useState<string | null>(paramApptId || null);
   const [activeContactName, setActiveContactName] = useState<string>(doctorName || 'Consultation Chat');
+  const [activeContactAvatar, setActiveContactAvatar] = useState<string | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [inputText, setInputText] = useState('');
   const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [wsStatus, setWsStatus] = useState<MobileMessagesWsStatus>('connecting');
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [selectedAttachment, setSelectedAttachment] = useState<MedicalAttachment | null>(null);
   const [showAttachModal, setShowAttachModal] = useState(false);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
 
   const scrollViewRef = useRef<ScrollView>(null);
+  const wsClientRef = useRef<MobileMessagesWsClient | null>(null);
+  const activeApptIdRef = useRef<string | null>(null);
+  const currentUserIdRef = useRef<string | null>(null);
+
+  activeApptIdRef.current = activeApptId;
+  currentUserIdRef.current = currentUserId;
 
   const initials =
     activeContactName
@@ -82,29 +95,55 @@ export default function ChatScreen() {
       .slice(0, 2)
       .toUpperCase() || 'DR';
 
+  const mapServerMsg = useCallback((m: any, viewerId: string | null): MessageItem => {
+    const parsed = parseMessageContent(m.content);
+    return {
+      id: m.id,
+      text: parsed.text,
+      attachment: parsed.attachment,
+      sender: viewerId && m.senderId === viewerId ? 'self' : 'other',
+      time: new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+  }, []);
+
   useEffect(() => {
     async function initChat() {
       try {
         setLoading(true);
         const meRes = await api.get<any>('/auth/me');
         const user = meRes?.data?.user || meRes?.data;
-        if (user?.id) setCurrentUserId(user.id);
+        if (user?.id) {
+          setCurrentUserId(user.id);
+          currentUserIdRef.current = user.id;
+        }
 
-        const convRes = await api.get<any[]>('/messages/conversations').catch(() => null);
+        const convRes = await api.get<any[]>('/messages/conversations?limit=50').catch(() => null);
         if (Array.isArray(convRes?.data)) {
           const mapped: ConversationSummary[] = convRes.data.map((c: any) => ({
             appointmentId: c.appointmentId || c.id,
             contactName: c.contact?.name || 'Consultation Thread',
+            contactAvatar: c.contact?.avatarUrl ? resolveMediaUrl(c.contact.avatarUrl) : undefined,
           }));
           setConversations(mapped);
 
-          if (!paramApptId && mapped.length > 0) {
+          if (paramApptId) {
+            const matchedById = mapped.find((c) => c.appointmentId === paramApptId);
+            if (matchedById) {
+              setActiveContactName(matchedById.contactName);
+              setActiveContactAvatar(matchedById.contactAvatar || null);
+            }
+          } else if (mapped.length > 0) {
             const match = doctorId
-              ? convRes.data.find((c: any) => c.contact?.id === doctorId)
+              ? convRes.data.find(
+                  (c: any) => c.contact?.id === doctorId || c.doctorProfileId === doctorId
+                ) || convRes.data[0]
               : convRes.data[0];
             if (match) {
               setActiveApptId(match.appointmentId || match.id);
               setActiveContactName(match.contact?.name || doctorName || 'Consultation Chat');
+              setActiveContactAvatar(
+                match.contact?.avatarUrl ? resolveMediaUrl(match.contact.avatarUrl) : null
+              );
             }
           }
         }
@@ -118,67 +157,95 @@ export default function ChatScreen() {
   }, [paramApptId, doctorId, doctorName]);
 
   const fetchMessages = useCallback(async () => {
-    if (!activeApptId) return;
+    const targetApptId = activeApptIdRef.current;
+    if (!targetApptId) return;
     try {
-      const res = await api.get<any[]>(`/messages?appointmentId=${activeApptId}`);
+      const res = await api.get<any[]>(`/messages?appointmentId=${encodeURIComponent(targetApptId)}&limit=100`);
       if (res?.data && Array.isArray(res.data)) {
-        setMessages(
-          res.data.map((m: any) => {
-            const parsed = parseMessageContent(m.content);
-            return {
-              id: m.id,
-              text: parsed.text,
-              attachment: parsed.attachment,
-              sender: m.senderId === currentUserId ? 'self' : 'other',
-              time: new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            };
-          })
-        );
+        const viewerId = currentUserIdRef.current;
+        setMessages(res.data.map((m: any) => mapServerMsg(m, viewerId)));
       }
     } catch {
-      // Ignore transient polling error
+      // Ignore transient polling error; WS reconnect or next cycle will sync
     }
-  }, [activeApptId, currentUserId]);
+  }, [mapServerMsg]);
 
   useEffect(() => {
+    if (!currentUserId) return;
+    const client = new MobileMessagesWsClient({
+      onStatusChange: (status) => {
+        setWsStatus(status);
+        if (status === 'connected') {
+          fetchMessages();
+        }
+      },
+      onEvent: (event) => {
+        if (event.type === 'new_message' && event.message && event.appointmentId === activeApptIdRef.current) {
+          const mapped = mapServerMsg(event.message, currentUserIdRef.current);
+          setMessages((prev) => {
+            if (prev.some((m) => m.id === mapped.id)) return prev;
+            return [...prev, mapped];
+          });
+        }
+      },
+    });
+    wsClientRef.current = client;
+    client.connect();
+
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        fetchMessages();
+      }
+    });
+
+    return () => {
+      sub.remove();
+      client.disconnect();
+      wsClientRef.current = null;
+    };
+  }, [currentUserId, fetchMessages, mapServerMsg]);
+
+  useEffect(() => {
+    wsClientRef.current?.subscribe(activeApptId);
     if (!activeApptId) return;
     fetchMessages();
-    const interval = setInterval(fetchMessages, 3500);
+    const interval = setInterval(fetchMessages, wsStatus === 'connected' ? 15000 : 3500);
     return () => clearInterval(interval);
-  }, [activeApptId, fetchMessages]);
+  }, [activeApptId, wsStatus, fetchMessages]);
 
   const handleSend = async () => {
-    if ((!inputText.trim() && !selectedAttachment) || !activeApptId) return;
+    if ((!inputText.trim() && !selectedAttachment) || !activeApptId || sending) return;
     const textToSend = inputText.trim();
     const attachmentToSend = selectedAttachment;
 
     setInputText('');
     setSelectedAttachment(null);
+    setSending(true);
 
     const formattedContent = formatAttachmentMessage(textToSend, attachmentToSend || undefined);
+    const clientId = `mob-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
     try {
       const res = await api.post<any>('/messages', {
         appointmentId: activeApptId,
         content: formattedContent,
+        clientId,
       });
 
       if (res?.data) {
-        const parsed = parseMessageContent(res.data.content);
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: res.data.id,
-            text: parsed.text,
-            attachment: parsed.attachment,
-            sender: 'self',
-            time: new Date(res.data.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          },
-        ]);
+        const mapped = mapServerMsg(res.data, currentUserIdRef.current);
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === mapped.id)) return prev;
+          return [...prev, { ...mapped, sender: 'self' }];
+        });
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Failed to send message:', err);
-      Alert.alert('Delivery Notice', 'Could not send message. Please retry.');
+      setInputText(textToSend);
+      setSelectedAttachment(attachmentToSend);
+      Alert.alert('Delivery Notice', err?.message || 'Could not send message. Please retry.');
+    } finally {
+      setSending(false);
     }
   };
 
@@ -204,8 +271,12 @@ export default function ChatScreen() {
           >
             <ArrowLeft size={19} color={isDark ? '#F3F7F9' : '#0B1F33'} />
           </MotionPressable>
-          <View className="mr-3 h-10 w-10 items-center justify-center rounded-full bg-[#EAF4F5] dark:bg-[#112942]">
-            <Text className="font-inter-bold text-sm text-[#006D77] dark:text-[#83C5BE]">{initials}</Text>
+          <View className="mr-3 h-10 w-10 items-center justify-center rounded-full bg-[#EAF4F5] dark:bg-[#112942] overflow-hidden">
+            {activeContactAvatar ? (
+              <Image source={{ uri: activeContactAvatar }} className="h-full w-full" resizeMode="cover" />
+            ) : (
+              <Text className="font-inter-bold text-sm text-[#006D77] dark:text-[#83C5BE]">{initials}</Text>
+            )}
           </View>
           <View className="flex-1">
             <Text className="font-inter-bold text-base text-[#0B1F33] dark:text-white" numberOfLines={1}>
@@ -214,7 +285,11 @@ export default function ChatScreen() {
             <View className="flex-row items-center gap-1 mt-0.5">
               <ShieldCheck size={11} color="#006D77" />
               <Text className="font-inter text-[11px] text-slate-500 dark:text-slate-400">
-                {activeApptId ? 'Full Consultation Chat (Photos & Docs enabled)' : 'No active thread'}
+                {activeApptId
+                  ? wsStatus === 'connected'
+                    ? 'Live encrypted chat synced'
+                    : 'Encrypted chat (syncing...)'
+                  : 'No active thread'}
               </Text>
             </View>
           </View>
@@ -230,6 +305,7 @@ export default function ChatScreen() {
                   onPress={() => {
                     setActiveApptId(c.appointmentId);
                     setActiveContactName(c.contactName);
+                    setActiveContactAvatar(c.contactAvatar || null);
                   }}
                   className={`rounded-full px-3.5 py-1.5 border ${
                     active

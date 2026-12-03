@@ -121,7 +121,11 @@ export default function NotificationsPage() {
 
   useEffect(() => {
     loadNotifications();
-    const interval = setInterval(() => loadNotifications(true), 30000);
+    const interval = setInterval(() => {
+      if (typeof document === "undefined" || !document.hidden) {
+        loadNotifications(true);
+      }
+    }, 30000);
     return () => clearInterval(interval);
   }, [loadNotifications]);
 

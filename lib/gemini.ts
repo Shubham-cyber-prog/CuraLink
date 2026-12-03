@@ -71,7 +71,16 @@ export async function streamGeminiChat({
   }
 
   const configuredModel = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
-  const modelChain = Array.from(new Set([configuredModel, "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.5-flash"]));
+  const modelChain = Array.from(
+    new Set([
+      configuredModel,
+      "gemini-3.5-flash-lite",
+      "gemini-3-flash-preview",
+      "gemini-3.5-flash",
+      "gemini-2.5-flash",
+      "gemini-2.0-flash",
+    ])
+  );
   console.log(`[Gemini] Model chain: ${modelChain.join(", ")} | API key present: true`);
 
   const formattedContents = formatMessagesForGemini(messages);
@@ -88,64 +97,64 @@ export async function streamGeminiChat({
   let lastErr: any = null;
   let usedModel = configuredModel;
 
-  for (const candidate of modelChain) {
-    usedModel = candidate;
-    const model = genAI.getGenerativeModel({
-      model: candidate,
-      systemInstruction,
-      generationConfig: {
-        temperature,
-      },
-    });
+  try {
+    for (const candidate of modelChain) {
+      usedModel = candidate;
+      const model = genAI.getGenerativeModel({
+        model: candidate,
+        systemInstruction,
+        generationConfig: {
+          temperature,
+        },
+      });
 
-    for (let retry = 0; retry < 2; retry++) {
-      try {
-        result = await model.generateContentStream({
-          contents: formattedContents,
-        });
-        break; // Successfully started stream
-      } catch (mErr: any) {
-        lastErr = mErr;
-        const status = mErr?.status || mErr?.code;
-        console.warn(
-          `[Gemini] Candidate ${candidate} attempt ${retry + 1} failed (${status || mErr?.message}).`
-        );
-        // If SSE streaming endpoint encounters 503, fallback to direct generateContent
-        if (status === 503 || mErr?.message?.includes("503")) {
-          try {
-            console.log(`[Gemini] Falling back to direct generateContent on ${candidate}...`);
-            const directRes = await model.generateContent({
-              contents: formattedContents,
-            });
-            const text = directRes.response.text();
-            if (text) {
-              result = {
-                stream: (async function* () {
-                  yield { text: () => text };
-                })(),
-              };
-              break;
+      for (let retry = 0; retry < 2; retry++) {
+        try {
+          result = await model.generateContentStream({
+            contents: formattedContents,
+          });
+          break; // Successfully started stream
+        } catch (mErr: any) {
+          lastErr = mErr;
+          const status = mErr?.status || mErr?.code;
+          console.warn(
+            `[Gemini] Candidate ${candidate} attempt ${retry + 1} failed (${status || mErr?.message}).`
+          );
+          // If SSE streaming endpoint encounters 503, fallback to direct generateContent
+          if (status === 503 || mErr?.message?.includes("503")) {
+            try {
+              console.log(`[Gemini] Falling back to direct generateContent on ${candidate}...`);
+              const directRes = await model.generateContent({
+                contents: formattedContents,
+              });
+              const text = directRes.response.text();
+              if (text) {
+                result = {
+                  stream: (async function* () {
+                    yield { text: () => text };
+                  })(),
+                };
+                break;
+              }
+            } catch (directErr: any) {
+              console.warn(`[Gemini] Direct generateContent on ${candidate} also failed:`, directErr?.message);
             }
-          } catch (directErr: any) {
-            console.warn(`[Gemini] Direct generateContent on ${candidate} also failed:`, directErr?.message);
+          }
+          if (status === 429) {
+            const backoff = (retry + 1) * 2000;
+            await new Promise((resolve) => setTimeout(resolve, backoff));
+          } else {
+            break;
           }
         }
-        if (status === 429) {
-          const backoff = (retry + 1) * 2000;
-          await new Promise((resolve) => setTimeout(resolve, backoff));
-        } else {
-          break;
-        }
       }
+      if (result) break;
     }
-    if (result) break;
-  }
 
-  if (!result) {
-    throw lastErr || new Error("All Gemini models in chain failed.");
-  }
+    if (!result) {
+      throw lastErr || new Error("All Gemini models in chain failed.");
+    }
 
-  try {
     const encoder = new TextEncoder();
     const readableStream = new ReadableStream({
       async start(controller) {

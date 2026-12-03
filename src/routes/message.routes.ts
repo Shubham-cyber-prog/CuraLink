@@ -5,11 +5,28 @@ import { Role } from '../types/role';
 import { validateRequest } from '../middleware/validate.middleware';
 import { sendMessageSchema, getMessagesQuerySchema } from '../validators/message.validator';
 import { parsePaginationParams, buildPaginatedResponse } from '../validators/pagination.validator';
+import { broadcastMessageToUsers, mintMessagesWsToken } from '../lib/messages-ws';
 
 const router = Router();
 
 // Protect all messaging routes
 router.use(authenticate);
+
+/**
+ * GET /api/messages/ws-token
+ * Issue a short-lived WebSocket auth token for cross-origin browsers & mobile clients
+ */
+router.get('/ws-token', (req: Request, res: Response) => {
+  const token = mintMessagesWsToken({
+    id: req.user!.id,
+    email: req.user!.email,
+    role: req.user!.role,
+  });
+  res.status(200).json({
+    success: true,
+    data: { token },
+  });
+});
 
 /**
  * Helper to check whether requesting user belongs to the appointment as patient, doctor, or admin
@@ -18,10 +35,10 @@ async function getAppointmentAndCheckAccess(appointmentId: string, userId: strin
   const appointment = await prisma.appointment.findUnique({
     where: { id: appointmentId },
     include: {
-      user: { select: { id: true, name: true, email: true } },
+      user: { select: { id: true, name: true, email: true, avatarUrl: true } },
       doctor: {
         include: {
-          user: { select: { id: true, name: true, email: true } },
+          user: { select: { id: true, name: true, email: true, avatarUrl: true } },
         },
       },
     },
@@ -73,6 +90,7 @@ router.get(
     try {
       const appointmentId = String(req.query.appointmentId);
       const { limit, page, cursor, skip } = parsePaginationParams(req.query);
+      const effectiveLimit = req.query.limit !== undefined ? limit : 100;
 
       const access = await getAppointmentAndCheckAccess(appointmentId, req.user!.id, req.user!.role);
       if (!access.appointment) {
@@ -81,7 +99,7 @@ router.get(
       }
 
       // Mark unread incoming messages as read when thread is opened
-      await prisma.message
+      const readUpdate = await prisma.message
         .updateMany({
           where: {
             appointmentId,
@@ -90,26 +108,37 @@ router.get(
           },
           data: { read: true },
         })
-        .catch(() => {});
+        .catch(() => ({ count: 0 }));
 
-      const [total, messages] = await Promise.all([
-        prisma.message.count({ where: { appointmentId } }),
-        prisma.message.findMany({
-          where: { appointmentId },
-          orderBy: { createdAt: 'asc' },
-          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip }),
-          take: limit + 1,
-          include: {
-            sender: {
-              select: { id: true, name: true, role: true, avatarUrl: true },
-            },
+      if (readUpdate && readUpdate.count > 0) {
+        broadcastMessageToUsers([req.user!.id, access.appointment.userId, access.resolvedDoctorUserId], {
+          type: 'messages_read',
+          appointmentId,
+          readerId: req.user!.id,
+        });
+      }
+
+      const total = await prisma.message.count({ where: { appointmentId } });
+      const effectiveSkip =
+        !cursor && req.query.page === undefined
+          ? Math.max(0, total - effectiveLimit)
+          : skip;
+
+      const messages = await prisma.message.findMany({
+        where: { appointmentId },
+        orderBy: { createdAt: 'asc' },
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip: effectiveSkip }),
+        take: effectiveLimit + 1,
+        include: {
+          sender: {
+            select: { id: true, name: true, role: true, avatarUrl: true },
           },
-        }),
-      ]);
+        },
+      });
 
       res.status(200).json({
         success: true,
-        ...buildPaginatedResponse(messages, total, limit, page),
+        ...buildPaginatedResponse(messages, total, effectiveLimit, page),
       });
     } catch (error) {
       next(error);
@@ -142,6 +171,11 @@ router.post(
       receiverId = access.appointment.userId;
     }
 
+    const clientId =
+      typeof req.body?.clientId === 'string' && req.body.clientId.trim().length > 0
+        ? req.body.clientId.trim().slice(0, 100)
+        : undefined;
+
     const newMessage = await prisma.message.create({
       data: {
         appointmentId,
@@ -154,6 +188,22 @@ router.post(
           select: { id: true, name: true, role: true, avatarUrl: true },
         },
       },
+    });
+
+    // Keep thread freshness synchronized across doctor and patient conversation lists
+    await Promise.resolve(
+      prisma.appointment.update({
+        where: { id: appointmentId },
+        data: { updatedAt: new Date() },
+      })
+    ).catch(() => {});
+
+    // Push instant real-time event to both participants across Web & Mobile
+    broadcastMessageToUsers([currentUserId, receiverId], {
+      type: 'new_message',
+      appointmentId,
+      clientId,
+      message: newMessage,
     });
 
     res.status(201).json({
@@ -190,10 +240,10 @@ router.get('/conversations', async (req: Request, res: Response, next: NextFunct
       prisma.appointment.findMany({
         where: whereClause,
         include: {
-          user: { select: { id: true, name: true, email: true } },
+          user: { select: { id: true, name: true, email: true, avatarUrl: true } },
           doctor: {
             include: {
-              user: { select: { id: true, name: true, email: true } },
+              user: { select: { id: true, name: true, email: true, avatarUrl: true } },
             },
           },
           messages: {
@@ -201,7 +251,7 @@ router.get('/conversations', async (req: Request, res: Response, next: NextFunct
             take: 1,
           },
         },
-        orderBy: { updatedAt: 'desc' },
+        orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip }),
         take: limit + 1,
       }),
@@ -220,6 +270,13 @@ router.get('/conversations', async (req: Request, res: Response, next: NextFunct
       if (g.appointmentId) unreadByAppt.set(g.appointmentId, g._count.id);
     }
 
+    const statusPriority: Record<string, number> = {
+      CONFIRMED: 0,
+      PENDING: 1,
+      COMPLETED: 2,
+      CANCELLED: 3,
+    };
+
     const conversations = appointments.map((appt) => {
       const otherUser =
         role === Role.DOCTOR
@@ -227,12 +284,14 @@ router.get('/conversations', async (req: Request, res: Response, next: NextFunct
               id: appt.user.id,
               name: appt.user.name,
               email: appt.user.email,
+              avatarUrl: appt.user.avatarUrl || null,
               role: 'PATIENT',
             }
           : {
               id: appt.doctor?.user?.id || appt.doctorId,
               name: appt.doctor?.user?.name ? `Dr. ${appt.doctor.user.name.replace(/^Dr\.\s*/i, '')}` : 'Attending Doctor',
               email: appt.doctor?.user?.email || '',
+              avatarUrl: appt.doctor?.user?.avatarUrl || null,
               role: 'DOCTOR',
               specialty: appt.doctor?.specialization || 'Specialist',
             };
@@ -240,13 +299,28 @@ router.get('/conversations', async (req: Request, res: Response, next: NextFunct
       return {
         id: appt.id,
         appointmentId: appt.id,
+        doctorProfileId: appt.doctor?.id || appt.doctorId,
         date: appt.date,
         time: appt.time,
         status: appt.status,
+        scheduledAt: appt.scheduledAt || null,
+        updatedAt: appt.updatedAt,
         contact: otherUser,
         lastMessage: appt.messages[0] || null,
         unreadCount: unreadByAppt.get(appt.id) || 0,
       };
+    });
+
+    conversations.sort((a, b) => {
+      const aMsgTime = a.lastMessage ? new Date(a.lastMessage.createdAt).getTime() : 0;
+      const bMsgTime = b.lastMessage ? new Date(b.lastMessage.createdAt).getTime() : 0;
+      if (aMsgTime !== bMsgTime) return bMsgTime - aMsgTime;
+
+      const aPriority = statusPriority[a.status] ?? 9;
+      const bPriority = statusPriority[b.status] ?? 9;
+      if (aPriority !== bPriority) return aPriority - bPriority;
+
+      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
     });
 
     res.status(200).json({

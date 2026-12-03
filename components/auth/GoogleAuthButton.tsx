@@ -4,13 +4,13 @@ import { useGoogleLogin } from "@react-oauth/google";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { getApiBase, getCsrfToken } from "@/lib/api";
+import { getApiBase, getCsrfToken, saveAuthTokens } from "@/lib/api";
 
 interface GoogleAuthButtonProps {
   label?: string;
   role?: "PATIENT" | "DOCTOR" | string;
   onError?: (error: string) => void;
-  onSuccess?: (user: Record<string, unknown>, token: string) => void;
+  onSuccess?: (user: Record<string, unknown>, token: string, refreshToken?: string) => void;
 }
 
 export function GoogleAuthButton({ label = "Continue with Google", role, onError, onSuccess }: GoogleAuthButtonProps) {
@@ -61,12 +61,13 @@ export function GoogleAuthButton({ label = "Continue with Google", role, onError
           }
           const user = data.data?.user;
           const token = data.data?.token || "";
+          const refreshToken = data.data?.refreshToken || "";
+          if (token || refreshToken) {
+            saveAuthTokens(token, refreshToken, true);
+          }
           if (onSuccess) {
-            onSuccess(user, token);
+            onSuccess(user, token, refreshToken);
           } else {
-            if (typeof window !== "undefined" && token) {
-              localStorage.setItem("curalink_token", token);
-            }
             const userRole = user?.role as string;
             if (userRole === "DOCTOR") router.push("/doctor-dashboard");
             else if (userRole === "ADMIN") router.push("/admin-dashboard");
@@ -98,7 +99,17 @@ export function GoogleAuthButton({ label = "Continue with Google", role, onError
     onError: (error) => {
       console.error("Google Login Failed", error);
       if (onError) onError("Google sign-in popup was closed or failed to complete.");
-    }
+    },
+    onNonOAuthError: (nonOAuthErr) => {
+      console.warn("Google Sign-In popup blocked/closed:", nonOAuthErr);
+      if (onError) {
+        onError(
+          nonOAuthErr?.type === "popup_failed_to_open"
+            ? "Google sign-in popup was blocked by your browser. Please allow popups for this site and try again."
+            : "Google sign-in popup was closed before completing. Please try again."
+        );
+      }
+    },
   });
 
   return (

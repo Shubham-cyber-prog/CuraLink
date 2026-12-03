@@ -3,6 +3,8 @@
  * verified specialist portraits, and NMC qualifications.
  */
 
+import { resolveMediaUrl } from "./api";
+
 export function getTodayIST(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 }
@@ -10,6 +12,50 @@ export function getTodayIST(): string {
 export function getTomorrowIST(): string {
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
   return tomorrow.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
+/**
+ * Filter slot labels (e.g. "09:00 AM", "14:30") for a YYYY-MM-DD IST date,
+ * dropping any slot earlier than (now + leadMinutes) in Asia/Kolkata.
+ */
+export function filterFutureSlotsIST(
+  dateStr?: string | null,
+  slots: string[] = [],
+  leadMinutes: number = 5,
+  nowMs: number = Date.now()
+): string[] {
+  if (!dateStr || !Array.isArray(slots)) return [];
+  const cleanDate = dateStr.includes("T") ? dateStr.split("T")[0] : dateStr.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) return slots;
+  const cutoffMs = nowMs + leadMinutes * 60 * 1000;
+
+  return slots.filter((slot) => {
+    const trimmed = String(slot || "").trim();
+    let hours = -1;
+    let minutes = 0;
+
+    const twelve = trimmed.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+    if (twelve) {
+      hours = parseInt(twelve[1], 10);
+      minutes = parseInt(twelve[2], 10);
+      const meridiem = twelve[3].toUpperCase();
+      if (meridiem === "PM" && hours !== 12) hours += 12;
+      if (meridiem === "AM" && hours === 12) hours = 0;
+    } else {
+      const twentyFour = trimmed.match(/^(\d{1,2}):(\d{2})$/);
+      if (twentyFour) {
+        hours = parseInt(twentyFour[1], 10);
+        minutes = parseInt(twentyFour[2], 10);
+      }
+    }
+
+    if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return false;
+    const hh = String(hours).padStart(2, "0");
+    const mm = String(minutes).padStart(2, "0");
+    const slotMs = new Date(`${cleanDate}T${hh}:${mm}:00+05:30`).getTime();
+    if (Number.isNaN(slotMs)) return false;
+    return slotMs >= cutoffMs;
+  });
 }
 
 /**
@@ -110,8 +156,14 @@ export function formatDoctorName(name?: string | null): string {
  * falling back to an explicit valid photoUrl or deterministic local specialist portrait.
  */
 export function getDoctorAvatar(name?: string | null, photoUrl?: string | null): string {
-  if (photoUrl && (photoUrl.startsWith("/") || photoUrl.startsWith("http"))) {
-    return photoUrl;
+  if (photoUrl) {
+    const trimmed = photoUrl.trim();
+    if (trimmed.startsWith("/uploads/") || trimmed.startsWith("uploads/")) {
+      return resolveMediaUrl(trimmed);
+    }
+    if (trimmed.startsWith("/") || trimmed.startsWith("http") || trimmed.startsWith("data:")) {
+      return trimmed;
+    }
   }
 
   const lower = (name || "").toLowerCase();

@@ -17,16 +17,40 @@ if (sentryDsn) {
 import app from './app';
 import { env } from './config/env';
 import { initConsultationWebSocketServer } from './lib/consultation-ws';
+import { initMessagesWebSocketServer } from './lib/messages-ws';
 
 const HOST = process.env.HOST || '0.0.0.0';
 const server = app.listen(env.PORT, HOST, () => {
   console.log(`🚀 CuraLink Auth Server listening on ${HOST}:${env.PORT} (all interfaces) in ${env.NODE_ENV} mode`);
   console.log(`📹 CuraLink Native WebRTC Signaling WS active at /ws/consultation`);
+  console.log(`💬 CuraLink Real-Time Chat WS active at /ws/messages`);
   console.log(`🤖 GEMINI_API_KEY: ${process.env.GEMINI_API_KEY?.trim() ? 'Present ✅' : 'Missing ❌'}`);
   console.log(`🤖 GEMINI_MODEL: ${process.env.GEMINI_MODEL?.trim() || '(default: gemini-3.6-flash)'}`);
 });
 
 const consultationWss = initConsultationWebSocketServer(server);
+const messagesWss = initMessagesWebSocketServer();
+
+server.on('upgrade', (request, socket, head) => {
+  try {
+    const pathname = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`).pathname;
+    if (pathname === '/ws/consultation') {
+      consultationWss.handleUpgrade(request, socket, head, (ws) => {
+        consultationWss.emit('connection', ws, request);
+      });
+      return;
+    }
+    if (pathname === '/ws/messages') {
+      messagesWss.handleUpgrade(request, socket, head, (ws) => {
+        messagesWss.emit('connection', ws, request);
+      });
+      return;
+    }
+  } catch {
+    // Malformed upgrade URL
+  }
+  socket.destroy();
+});
 
 import prisma from './lib/prisma';
 import { appointmentReminderWorker } from './jobs/appointment-reminder.worker';
@@ -43,6 +67,9 @@ async function gracefulShutdown(signal: string) {
   appointmentReminderWorker.stop();
   try {
     consultationWss.close();
+  } catch {}
+  try {
+    messagesWss.close();
   } catch {}
 
   server.close(async () => {

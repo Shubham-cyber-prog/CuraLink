@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { DaySlot } from "@/types/doctor";
+import { filterFutureSlotsIST } from "@/lib/clinical-formatters";
 
 function formatDateLabel(dateStr: string) {
   try {
@@ -29,16 +30,32 @@ interface AvailabilitySlotPickerProps {
 }
 
 export function AvailabilitySlotPicker({ availabilitySlots, onSlotSelect }: AvailabilitySlotPickerProps) {
+  const futureDays = useMemo(() => {
+    return availabilitySlots
+      .map((day) => ({
+        ...day,
+        slots: filterFutureSlotsIST(day.date, Array.isArray(day.slots) ? day.slots : []),
+      }))
+      .filter((day) => day.slots.length > 0);
+  }, [availabilitySlots]);
+
   const [selectedDate, setSelectedDate] = useState<string>(
-    availabilitySlots.length > 0 ? availabilitySlots[0].date : ""
+    futureDays.length > 0 ? futureDays[0].date : ""
   );
-  
+
   const [selectedTime, setSelectedTime] = useState<string>("");
 
-  const activeDay = availabilitySlots.find((d) => d.date === selectedDate);
+  useEffect(() => {
+    if (futureDays.length > 0 && !futureDays.some((d) => d.date === selectedDate)) {
+      setSelectedDate(futureDays[0].date);
+      setSelectedTime("");
+    }
+  }, [futureDays, selectedDate]);
 
-  if (availabilitySlots.length === 0) {
-    return <p className="text-sm text-slate-500">No availability available.</p>;
+  const activeDay = futureDays.find((d) => d.date === selectedDate);
+
+  if (futureDays.length === 0) {
+    return <p className="text-sm text-slate-500">No upcoming availability available.</p>;
   }
 
   const handleTimeSelect = (time: string) => {
@@ -51,7 +68,7 @@ export function AvailabilitySlotPicker({ availabilitySlots, onSlotSelect }: Avai
   return (
     <div className="space-y-4">
       <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide">
-        {availabilitySlots.map((day) => (
+        {futureDays.map((day) => (
           <Button
             key={day.date}
             variant={selectedDate === day.date ? "default" : "outline"}

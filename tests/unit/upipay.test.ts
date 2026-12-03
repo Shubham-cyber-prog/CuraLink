@@ -6,11 +6,13 @@ jest.mock('../../src/lib/prisma', () => {
   const mockInstance: any = {
     payment: {
       findUnique: jest.fn(),
+      findFirst: jest.fn().mockResolvedValue(null),
       upsert: jest.fn(),
       update: jest.fn(),
     },
     appointment: {
       findUnique: jest.fn(),
+      findFirst: jest.fn().mockResolvedValue(null),
       update: jest.fn(),
     },
     auditLog: {
@@ -269,5 +271,76 @@ describe('UPIPay Zero-Commission Service Unit Tests', () => {
     expect(() =>
       doctorPayoutService.validateQrDataUrl('not-a-valid-image')
     ).toThrow(/PNG, JPG, or WEBP/i);
+  });
+
+  it('rejects confirmation when another CONFIRMED appointment overlaps the slot (double-booking lock)', async () => {
+    const prevSigningSecret = process.env.PAYMENT_SIGNING_SECRET;
+    process.env.PAYMENT_SIGNING_SECRET = 'dedicated_upipay_signing_secret_2026';
+
+    const futureStart = new Date(Date.now() + 2 * 86400000);
+    const futureEnd = new Date(futureStart.getTime() + 30 * 60 * 1000);
+
+    (prisma.appointment.findUnique as jest.Mock).mockResolvedValueOnce({
+      id: 'apt-race-2',
+      userId: 'user-pat-9',
+      doctorId: 'doc-9',
+      date: '2099-05-12',
+      time: '11:00 AM',
+      scheduledAt: futureStart,
+      endTime: futureEnd,
+      status: 'PENDING',
+      doctor: { consultationFee: 500, user: { name: 'Dr. Race' } },
+      payment: null,
+    });
+    ((prisma.appointment as any).findFirst as jest.Mock).mockResolvedValueOnce({
+      id: 'apt-winner-1',
+    });
+
+    try {
+      await expect(
+        upipayService.verifyUPIPayment('user-pat-9', {
+          appointmentId: 'apt-race-2',
+          utr: '409182394899',
+        })
+      ).rejects.toThrow(/already booked|another patient/i);
+    } finally {
+      if (prevSigningSecret === undefined) delete process.env.PAYMENT_SIGNING_SECRET;
+      else process.env.PAYMENT_SIGNING_SECRET = prevSigningSecret;
+    }
+  });
+
+  it('rejects cross-appointment UTR replay attempts and never re-confirms', async () => {
+    const prevSigningSecret = process.env.PAYMENT_SIGNING_SECRET;
+    process.env.PAYMENT_SIGNING_SECRET = 'dedicated_upipay_signing_secret_2026';
+
+    const futureStart = new Date(Date.now() + 2 * 86400000);
+    const futureEnd = new Date(futureStart.getTime() + 30 * 60 * 1000);
+
+    (prisma.appointment.findUnique as jest.Mock).mockResolvedValueOnce({
+      id: 'apt-replay-2',
+      userId: 'user-pat-10',
+      doctorId: 'doc-10',
+      date: '2099-05-15',
+      time: '03:00 PM',
+      scheduledAt: futureStart,
+      endTime: futureEnd,
+      status: 'PENDING',
+      doctor: { consultationFee: 500, user: { name: 'Dr. Replay' } },
+      payment: null,
+    });
+    ((prisma.appointment as any).findFirst as jest.Mock).mockResolvedValueOnce(null);
+    ((prisma.payment as any).findFirst as jest.Mock).mockResolvedValueOnce({ id: 'existing-pay-1' });
+
+    try {
+      await expect(
+        upipayService.verifyUPIPayment('user-pat-10', {
+          appointmentId: 'apt-replay-2',
+          utr: '409182394777',
+        })
+      ).rejects.toThrow(/already been used/i);
+    } finally {
+      if (prevSigningSecret === undefined) delete process.env.PAYMENT_SIGNING_SECRET;
+      else process.env.PAYMENT_SIGNING_SECRET = prevSigningSecret;
+    }
   });
 });

@@ -27,6 +27,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { Doctor } from "@/types/doctor";
 import { api } from "@/lib/api";
 import {
+  filterFutureSlotsIST,
   formatDateIST,
   formatDoctorName,
   getDoctorAvatar,
@@ -149,19 +150,22 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
         );
         if (active && res?.success && res.data) {
           const d = res.data;
+          const rawOpen = Array.isArray(d.slots) ? d.slots : [];
+          const rawAll = Array.isArray(d.allSlots) ? d.allSlots : rawOpen;
+          const futureOpen = filterFutureSlotsIST(selectedDate, rawOpen);
+          const futureAll = filterFutureSlotsIST(selectedDate, rawAll);
           setLiveDayAvailability({
-            slots: Array.isArray(d.slots) ? d.slots : [],
-            allSlots: Array.isArray(d.allSlots) ? d.allSlots : Array.isArray(d.slots) ? d.slots : [],
+            slots: futureOpen,
+            allSlots: futureAll,
             bookedSlots: Array.isArray(d.bookedSlots) ? d.bookedSlots : [],
             slotDurationMinutes: d.slotDurationMinutes || 30,
             isBlockedOrClosed: Boolean(d.isBlockedOrClosed),
             vacationMode: Boolean(d.vacationMode),
           });
           setSelectedTime((prev) => {
-            const open: string[] = Array.isArray(d.slots) ? d.slots : [];
-            if (prev && open.includes(prev)) return prev;
-            if (queryDate === selectedDate && queryTime && open.includes(queryTime)) return queryTime;
-            return open[0] || "";
+            if (prev && futureOpen.includes(prev)) return prev;
+            if (queryDate === selectedDate && queryTime && futureOpen.includes(queryTime)) return queryTime;
+            return futureOpen[0] || "";
           });
         }
       } catch {
@@ -633,9 +637,15 @@ export default function BookAppointmentPage({ params }: { params: Promise<{ id: 
                 </div>
               ) : (
                 (() => {
-                  const allCandidateSlots = liveDayAvailability?.allSlots || [];
+                  const allCandidateSlots = filterFutureSlotsIST(
+                    selectedDate,
+                    liveDayAvailability?.allSlots || []
+                  );
                   const bookedSet = new Set(liveDayAvailability?.bookedSlots || []);
-                  const openSlots = liveDayAvailability?.slots || [];
+                  const openSlots = filterFutureSlotsIST(
+                    selectedDate,
+                    liveDayAvailability?.slots || []
+                  );
 
                   if (allCandidateSlots.length === 0) {
                     return (

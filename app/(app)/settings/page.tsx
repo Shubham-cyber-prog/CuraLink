@@ -41,7 +41,7 @@ import {
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
-import { api } from "@/lib/api";
+import { api, invalidateCachedCurrentUser, resolveMediaUrl } from "@/lib/api";
 import {
   isPlatformBiometricSupported,
   enrollPlatformBiometric,
@@ -111,6 +111,7 @@ export default function SettingsPage() {
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [avatarSuccess, setAvatarSuccess] = useState<string | null>(null);
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
 
   // Password Form State
@@ -341,6 +342,8 @@ export default function SettingsPage() {
       }
 
       const updatedUser = res.data?.user || { ...profile, avatarUrl: res.data?.avatarUrl };
+      invalidateCachedCurrentUser();
+      setAvatarLoadError(false);
       setProfile((prev) => (prev ? { ...prev, ...updatedUser } : updatedUser));
       window.dispatchEvent(new CustomEvent("curalink-profile-updated", { detail: updatedUser }));
       setAvatarSuccess("Profile photo updated!");
@@ -363,6 +366,8 @@ export default function SettingsPage() {
         throw new Error(res?.message || "Failed to remove photo");
       }
       const updatedUser = res.data?.user || { ...profile, avatarUrl: null };
+      invalidateCachedCurrentUser();
+      setAvatarLoadError(false);
       setProfile((prev) => (prev ? { ...prev, ...updatedUser, avatarUrl: null } : updatedUser));
       window.dispatchEvent(
         new CustomEvent("curalink-profile-updated", { detail: { ...updatedUser, avatarUrl: null } })
@@ -731,11 +736,12 @@ export default function SettingsPage() {
           <div className="flex flex-col sm:flex-row sm:items-center gap-5 sm:gap-6">
             <div className="relative group h-24 w-24 sm:h-28 sm:w-28 shrink-0">
               <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-[24px] bg-white/15 backdrop-blur-md font-semibold text-white text-3xl ring-4 ring-white/25 shadow-xl">
-                {profile?.avatarUrl ? (
+                {profile?.avatarUrl && !avatarLoadError ? (
                   <img
-                    src={profile.avatarUrl}
+                    src={resolveMediaUrl(profile.avatarUrl)}
                     alt={formData.name || "Profile photo"}
-                    className="h-full w-full object-cover bg-white"
+                    onError={() => setAvatarLoadError(true)}
+                    className="h-full w-full object-cover"
                   />
                 ) : (
                   <span>{nameInitial}</span>

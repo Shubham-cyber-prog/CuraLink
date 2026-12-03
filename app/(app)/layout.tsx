@@ -8,7 +8,7 @@ import { TopNavbar } from "@/components/layout/TopNavbar";
 import { FloatingMobileNav } from "@/components/layout/FloatingMobileNav";
 import { PageTransition } from "@/components/layout/PageTransition";
 import { MotionProvider } from "@/components/motion/MotionProvider";
-import { getApiBase } from "@/lib/api";
+import { getCachedCurrentUser } from "@/lib/api";
 
 type AppRole = "PATIENT" | "DOCTOR" | "ADMIN";
 
@@ -70,24 +70,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     let mounted = true;
     const checkAuth = async () => {
       try {
-        const token =
-          typeof window !== "undefined"
-            ? localStorage.getItem("curalink_token") || sessionStorage.getItem("curalink_token")
-            : null;
-        const headers: Record<string, string> = {};
-        if (token) headers["Authorization"] = `Bearer ${token}`;
-
-        const res = await fetch(`${getApiBase()}/auth/me`, {
-          headers,
-          credentials: "include",
-        });
-        if (!res.ok) throw new Error("Not auth");
-        const json = await res.json().catch(() => null);
-        if (json?.data?.token && typeof window !== "undefined") {
-          localStorage.setItem("curalink_token", json.data.token);
-        }
-        const user = json?.data?.user || json?.data;
-        const rawRole = String(user?.role || "PATIENT").toUpperCase();
+        const user = await getCachedCurrentUser();
+        if (!user) throw new Error("Not auth");
+        const rawRole = String(user.role || "PATIENT").toUpperCase();
         const resolvedRole: AppRole =
           rawRole === "ADMIN" ? "ADMIN" : rawRole === "DOCTOR" ? "DOCTOR" : "PATIENT";
 

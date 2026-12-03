@@ -13,7 +13,7 @@ import {
   verifyPlatformBiometric,
   type StoredBiometricCredential,
 } from "@/lib/webauthn";
-import { getApiBase, getCsrfToken } from "@/lib/api";
+import { getApiBase, getCsrfToken, saveAuthTokens } from "@/lib/api";
 
 interface LoginFormProps {
   onSuccess?: (user: Record<string, unknown>, token: string) => void;
@@ -51,9 +51,13 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
     }
   };
 
-  const finishLogin = (user: Record<string, unknown>, token: string) => {
-    if (rememberMe) localStorage.setItem("curalink_token", token);
-    else sessionStorage.setItem("curalink_token", token);
+  const finishLogin = (
+    user: Record<string, unknown>,
+    token: string,
+    refreshToken?: string,
+    forcePersistent?: boolean
+  ) => {
+    saveAuthTokens(token, refreshToken, forcePersistent ?? rememberMe);
 
     if (onSuccess) {
       onSuccess(user, token);
@@ -122,8 +126,8 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
         return;
       }
 
-      const { user, token } = data.data;
-      finishLogin(user, token || "");
+      const { user, token, refreshToken } = data.data;
+      finishLogin(user, token || "", refreshToken);
     } catch (err) {
       setError("Unable to connect to the server. Please ensure the backend is running.");
     } finally {
@@ -161,8 +165,8 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
         return;
       }
 
-      const { user, token } = data.data;
-      finishLogin(user, token || "");
+      const { user, token, refreshToken } = data.data;
+      finishLogin(user, token || "", refreshToken);
     } catch {
       setError("Could not verify 2FA code. Please check your connection.");
     } finally {
@@ -201,8 +205,8 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
         return;
       }
 
-      const { user, token } = data.data;
-      finishLogin(user, token || "");
+      const { user, token, refreshToken } = data.data;
+      finishLogin(user, token || "", refreshToken);
     } catch (err: any) {
       if (err?.name === "NotAllowedError") {
         setError("Fingerprint prompt was cancelled or timed out.");
@@ -320,7 +324,7 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
       <GoogleAuthButton
         label="Continue with Google"
         onError={setError}
-        onSuccess={(user, token) => finishLogin(user, token)}
+        onSuccess={(user, token, refreshToken) => finishLogin(user, token, refreshToken, true)}
       />
 
       {/* Real Fingerprint / Biometric One-Tap Sign-In */}

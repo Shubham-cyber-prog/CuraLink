@@ -100,6 +100,26 @@ export class AppointmentService {
       throw new BadRequestError('Doctors cannot book an appointment with themselves.');
     }
 
+    // Enforce doctor's vacation mode, blocked dates, and explicitly customized schedule slots
+    if (doctorProfile.bio && typeof doctorScheduleService.parseScheduleConfig === 'function') {
+      const scheduleConfig = doctorScheduleService.parseScheduleConfig(doctorProfile.bio);
+      if (scheduleConfig.vacationMode) {
+        throw new BadRequestError('This doctor is currently in vacation mode and is not accepting new appointments.');
+      }
+      if (Array.isArray(scheduleConfig.blockedDates) && scheduleConfig.blockedDates.includes(legacyDate)) {
+        throw new BadRequestError(`The selected date (${legacyDate}) is marked unavailable by the doctor.`);
+      }
+      if (!input.scheduledAt && doctorProfile.bio.includes('CURALINK_SCHEDULE_CONFIG')) {
+        const configuredSlots = doctorScheduleService.generateConfiguredSlotsForDate(scheduleConfig, legacyDate);
+        const matchesSlot = configuredSlots.some(
+          (slot) => slot.toLowerCase() === legacyTime.toLowerCase()
+        );
+        if (!matchesSlot) {
+          throw new BadRequestError('Selected time slot is outside the doctor\'s configured clinic hours.');
+        }
+      }
+    }
+
     // Atomic transaction with PostgreSQL advisory lock for serialized doctor booking
     const appointment = await prisma.$transaction(async (tx) => {
       // 1. Concurrency control: Acquire transaction-level advisory lock on the doctor

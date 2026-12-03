@@ -33,7 +33,7 @@ import {
   QrCode,
 } from "lucide-react";
 import { motion } from "framer-motion";
-import { api } from "@/lib/api";
+import { api, getCachedCurrentUser } from "@/lib/api";
 import { QuickRxModal } from "@/components/doctor/QuickRxModal";
 import { QuickPatientChartDrawer } from "@/components/doctor/QuickPatientChartDrawer";
 import { PracticeSettingsModal } from "@/components/doctor/PracticeSettingsModal";
@@ -208,15 +208,10 @@ export default function DoctorDashboardPage() {
     setIsRefreshing(true);
     setPermissionError(null);
     try {
-      const meRes = await api.get("/auth/me").catch(() => null);
-      if (meRes?.success && meRes.data?.user) {
-        const u = meRes.data.user;
+      const u = await getCachedCurrentUser().catch(() => null);
+      if (u) {
         setUserRole(u.role);
         setUserName(u.name || "Doctor");
-
-        if (meRes.data.token && typeof window !== "undefined") {
-          localStorage.setItem("curalink_token", meRes.data.token);
-        }
 
         if (u.role !== "DOCTOR") {
           setIsLoading(false);

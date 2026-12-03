@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { Doctor } from "@/types/doctor";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { api } from "@/lib/api";
+import { api, getCachedCurrentUser } from "@/lib/api";
 import {
   getTodayIST,
   formatDateIST,
@@ -99,8 +99,8 @@ export default function DashboardPage() {
 
     const fetchDashboardData = async () => {
       try {
-        const [userRes, docRes, aptRes, vitalsRes, rxRes] = await Promise.all([
-          api.get("/auth/me").catch(() => null),
+        const [cachedUser, docRes, aptRes, vitalsRes, rxRes] = await Promise.all([
+          getCachedCurrentUser().catch(() => null),
           api.get("/doctors/verified").catch(() => null),
           api.get("/appointments/my-appointments").catch(() => null),
           api.get("/vitals/trends?days=14").catch(() => null),
@@ -109,8 +109,8 @@ export default function DashboardPage() {
 
         if (!isMounted) return;
 
-        if (userRes?.success && userRes.data) {
-          setUser(userRes.data.user || userRes.data);
+        if (cachedUser) {
+          setUser(cachedUser);
         }
 
         if (docRes?.success && Array.isArray(docRes.data)) {

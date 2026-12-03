@@ -4,11 +4,12 @@ import { UnauthorizedError } from '../utils/errors';
 
 export function authenticate(req: Request, res: Response, next: NextFunction): void {
   try {
-    // Try to get token from cookie first, fallback to Authorization header for mobile app support
-    let token = req.cookies?.curalink_access;
-    
-    if (!token && req.headers.authorization?.startsWith('Bearer ')) {
-      token = req.headers.authorization.split(' ')[1];
+    // Prefer explicit Authorization: Bearer header so a stale/expired cookie never masks a freshly refreshed JWT
+    const bearerHeader = req.headers.authorization;
+    let token = bearerHeader?.startsWith('Bearer ') ? bearerHeader.split(' ')[1]?.trim() : undefined;
+
+    if (!token) {
+      token = req.cookies?.curalink_access;
     }
 
     if (!token) {

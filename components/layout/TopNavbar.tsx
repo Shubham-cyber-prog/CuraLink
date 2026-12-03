@@ -26,7 +26,7 @@ import {
   IndianRupee,
 } from "lucide-react";
 import { Logo } from "@/components/brand/Logo";
-import { api } from "@/lib/api";
+import { api, clearAuthTokens, getCachedCurrentUser, resolveMediaUrl } from "@/lib/api";
 
 export interface NavLink {
   label: string;
@@ -73,16 +73,12 @@ export function TopNavbar() {
     let isMounted = true;
     const fetchUser = async () => {
       try {
-        const res = await api.get("/auth/me");
-        if (res?.success && res.data && isMounted) {
-          const user = res.data.user || res.data;
+        const user = await getCachedCurrentUser();
+        if (user && isMounted) {
           setUserName(user.name || "");
           setUserEmail(user.email || "");
-          setUserAvatar(user.avatarUrl || null);
+          setUserAvatar(resolveMediaUrl(user.avatarUrl) || null);
           if (user.role) setUserRole(String(user.role).toUpperCase());
-          if (res.data.token && typeof window !== "undefined") {
-            localStorage.setItem("curalink_token", res.data.token);
-          }
         }
       } catch {
         // Silent
@@ -96,7 +92,7 @@ export function TopNavbar() {
         const u = customEvent.detail;
         if (u.name !== undefined) setUserName(u.name || "");
         if (u.email !== undefined) setUserEmail(u.email || "");
-        if ("avatarUrl" in u) setUserAvatar(u.avatarUrl || null);
+        if ("avatarUrl" in u) setUserAvatar(resolveMediaUrl(u.avatarUrl) || null);
       }
     };
 
@@ -142,8 +138,7 @@ export function TopNavbar() {
     try {
       await api.post("/auth/logout").catch(() => {});
     } finally {
-      localStorage.removeItem("curalink_token");
-      sessionStorage.removeItem("curalink_token");
+      clearAuthTokens();
       window.location.href = "/login";
     }
   };
@@ -350,6 +345,7 @@ export function TopNavbar() {
                   <img
                     src={userAvatar}
                     alt={userName || "Profile"}
+                    onError={() => setUserAvatar(null)}
                     className="h-full w-full object-cover"
                   />
                 ) : (

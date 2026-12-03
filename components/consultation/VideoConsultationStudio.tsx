@@ -141,6 +141,9 @@ export function VideoConsultationStudio({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [remoteReaction, setRemoteReaction] = useState<{ name: string; text: string } | null>(null);
+  const [isHandRaised, setIsHandRaised] = useState(false);
+  const [remoteHandRaised, setRemoteHandRaised] = useState<{ name: string; text: string } | null>(null);
+  const reactionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Sidebars & Modals
   const [sideTab, setSideTab] = useState<"chat" | "people" | null>(null);
@@ -236,8 +239,8 @@ export function VideoConsultationStudio({
       }
 
       const videoConstraint: boolean | MediaTrackConstraints = videoDeviceId
-        ? { deviceId: { exact: videoDeviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-        : { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" };
+        ? { deviceId: { exact: videoDeviceId }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } }
+        : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 }, facingMode: "user" };
 
       const audioConstraint: boolean | MediaTrackConstraints = audioDeviceId
         ? { deviceId: { exact: audioDeviceId }, echoCancellation: true, noiseSuppression: true }
@@ -413,28 +416,52 @@ export function VideoConsultationStudio({
     };
   }, [appointmentId, hasJoinedCall]);
 
-  // 4. Load Persistent Consultation Chat History
+  // 4. Load & Resync Persistent Consultation Chat History
+  const loadChatHistory = useCallback(async () => {
+    try {
+      const res = await api.get("/messages", { params: { appointmentId, limit: 100 } });
+      if (!res?.success || !Array.isArray(res.data)) return;
+      const mapped: ChatMessageItem[] = res.data.map((m: any) => ({
+        id: m.id,
+        senderName: m.sender?.name || "Participant",
+        senderRole: m.sender?.role || "USER",
+        content: m.content,
+        createdAt: m.createdAt,
+        isSelf: roomData.isDoctor
+          ? m.senderId !== roomData.appointment.userId
+          : m.senderId === roomData.appointment.userId,
+      }));
+      setChatMessages((prev) => {
+        const merged = [...mapped];
+        for (const existing of prev) {
+          if (
+            existing.id.startsWith("msg_") &&
+            !merged.some(
+              (m) =>
+                m.content === existing.content &&
+                m.isSelf === existing.isSelf &&
+                Math.abs(new Date(m.createdAt).getTime() - new Date(existing.createdAt).getTime()) < 60_000
+            )
+          ) {
+            merged.push(existing);
+          }
+        }
+        return merged;
+      });
+    } catch {
+      // Non-fatal; retried on reconnect
+    }
+  }, [appointmentId, roomData.appointment.userId, roomData.isDoctor]);
+
   useEffect(() => {
-    let active = true;
-    api
-      .get("/messages", { params: { appointmentId } })
-      .then((res) => {
-        if (!active || !res?.success || !Array.isArray(res.data)) return;
-        const mapped: ChatMessageItem[] = res.data.map((m: any) => ({
-          id: m.id,
-          senderName: m.sender?.name || "Participant",
-          senderRole: m.sender?.role || "USER",
-          content: m.content,
-          createdAt: m.createdAt,
-          isSelf: m.senderId === (roomData.isDoctor ? roomData.appointment.doctorId : roomData.appointment.userId),
-        }));
-        setChatMessages(mapped);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [appointmentId, roomData.appointment.doctorId, roomData.appointment.userId, roomData.isDoctor]);
+    loadChatHistory();
+  }, [loadChatHistory]);
+
+  useEffect(() => {
+    if (hasJoinedCall && transportMode === "websocket") {
+      loadChatHistory();
+    }
+  }, [hasJoinedCall, transportMode, loadChatHistory]);
 
   // Auto-scroll chat
   useEffect(() => {
@@ -528,6 +555,21 @@ export function VideoConsultationStudio({
 
       pc.onconnectionstatechange = () => {
         setWebrtcState(pc.connectionState);
+        if (pc.connectionState === "connected") {
+          for (const sender of pc.getSenders()) {
+            if (sender.track?.kind === "video") {
+              try {
+                const params = sender.getParameters();
+                if (!params.encodings || params.encodings.length === 0) {
+                  params.encodings = [{}];
+                }
+                params.encodings[0].maxBitrate = 1_200_000;
+                (params as any).degradationPreference = "balanced";
+                sender.setParameters(params).catch(() => {});
+              } catch {}
+            }
+          }
+        }
         if (pc.connectionState === "failed") {
           try {
             pc.restartIce();
@@ -536,6 +578,7 @@ export function VideoConsultationStudio({
       };
 
       pc.onnegotiationneeded = async () => {
+        if (makingOfferRef.current || pc.signalingState !== "stable") return;
         try {
           makingOfferRef.current = true;
           await pc.setLocalDescription();
@@ -622,6 +665,8 @@ export function VideoConsultationStudio({
         if (remotePeerRef.current?.peerId === event.peerId) {
           setRemotePeer(null);
           remotePeerRef.current = null;
+          setRemoteHandRaised(null);
+          setRemoteReaction(null);
           closePeerConnection();
         }
       } else if (event.type === "media-state") {
@@ -713,8 +758,27 @@ export function VideoConsultationStudio({
           return curr;
         });
       } else if (event.type === "reaction") {
-        setRemoteReaction({ name: event.fromName, text: event.reaction });
-        setTimeout(() => setRemoteReaction(null), 4000);
+        if (reactionTimeoutRef.current) {
+          clearTimeout(reactionTimeoutRef.current);
+          reactionTimeoutRef.current = null;
+        }
+        const lowered =
+          (event as any).handRaised === false ||
+          String(event.reaction || "").toLowerCase().includes("lower");
+        if (lowered) {
+          setRemoteHandRaised(null);
+          setRemoteReaction(null);
+        } else {
+          const payload = {
+            name: event.fromName || remoteFallbackName,
+            text: event.reaction || "Raised Hand / Ready",
+          };
+          setRemoteHandRaised(payload);
+          setRemoteReaction(payload);
+          reactionTimeoutRef.current = setTimeout(() => {
+            setRemoteReaction(null);
+          }, 10000);
+        }
       }
     };
 
@@ -904,9 +968,14 @@ export function VideoConsultationStudio({
     // Persist to PostgreSQL messages table
     setIsSendingChat(true);
     try {
-      await api.post("/messages", { appointmentId, content });
+      const saved = await api.post("/messages", { appointmentId, content, clientId: tempId });
+      if (saved?.data?.id) {
+        setChatMessages((prev) =>
+          prev.map((m) => (m.id === tempId ? { ...m, id: saved.data.id, createdAt: saved.data.createdAt || m.createdAt } : m))
+        );
+      }
     } catch {
-      // Already shown live in chat
+      setPermissionNotice("Message shown live in call, but failed to save to history. Please check connection.");
     } finally {
       setIsSendingChat(false);
     }
@@ -1318,10 +1387,22 @@ export function VideoConsultationStudio({
         {/* Video Stage Canvas */}
         <div className="flex-1 relative p-3 sm:p-4 flex items-center justify-center overflow-hidden">
           {/* Raised Hand / Ping Banner */}
-          {remoteReaction && (
-            <div className="absolute top-6 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full bg-amber-500 text-slate-950 font-bold text-xs px-4 py-1.5 shadow-xl animate-bounce">
-              <Hand className="h-3.5 w-3.5" />
-              <span>{remoteReaction.name}: {remoteReaction.text}</span>
+          {(remoteHandRaised || isHandRaised || remoteReaction) && (
+            <div className="absolute top-6 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2">
+              {(remoteHandRaised || remoteReaction) && (
+                <div className="flex items-center gap-2 rounded-full bg-amber-500 text-slate-950 font-bold text-xs px-4 py-1.5 shadow-xl animate-bounce">
+                  <Hand className="h-3.5 w-3.5" />
+                  <span>
+                    {(remoteHandRaised || remoteReaction)!.name}: {(remoteHandRaised || remoteReaction)!.text}
+                  </span>
+                </div>
+              )}
+              {isHandRaised && (
+                <div className="flex items-center gap-1.5 rounded-full bg-amber-400/95 text-slate-950 font-semibold text-xs px-3.5 py-1.5 shadow-lg">
+                  <Hand className="h-3.5 w-3.5" />
+                  <span>You raised your hand</span>
+                </div>
+              )}
             </div>
           )}
 
@@ -1782,16 +1863,25 @@ export function VideoConsultationStudio({
           {/* Raise Hand / Attention Signal */}
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              const nextRaised = !isHandRaised;
+              setIsHandRaised(nextRaised);
               signalingRef.current?.send({
                 type: "reaction",
-                reaction: "Raised Hand / Ready",
-              })
-            }
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 transition-all cursor-pointer"
-            title="Signal / Raise Hand"
+                reaction: nextRaised ? "Raised Hand / Ready" : "Hand Lowered",
+                handRaised: nextRaised,
+              });
+            }}
+            className={`flex h-11 px-3.5 items-center justify-center gap-1.5 rounded-full border transition-all cursor-pointer text-xs font-semibold ${
+              isHandRaised
+                ? "bg-amber-500 hover:bg-amber-400 border-amber-300 text-slate-950 shadow-lg shadow-amber-900/30"
+                : "bg-slate-800 hover:bg-slate-700 border-white/10 text-slate-200"
+            }`}
+            title={isHandRaised ? "Lower Hand" : "Raise Hand"}
+            aria-pressed={isHandRaised}
           >
             <Hand className="h-4.5 w-4.5" />
+            <span className="hidden lg:inline">{isHandRaised ? "Hand Raised" : "Raise Hand"}</span>
           </button>
 
           {/* End Call Button */}

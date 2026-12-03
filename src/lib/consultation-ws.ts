@@ -46,8 +46,47 @@ export function broadcastToRoom(
   }
 }
 
-export function initConsultationWebSocketServer(server: http.Server): WebSocketServer {
-  const wss = new WebSocketServer({ server, path: '/ws/consultation' });
+/**
+ * Forward a room signal via WebSocket to connected peers AND bridge to HTTP-fallback
+ * signal queues for peers temporarily polling via REST so events like Hand Raise never drop.
+ */
+function dispatchRoomSignal(
+  appointmentId: string,
+  fromPeerId: string,
+  fromPresence: PeerPresence,
+  type: string,
+  wsPayload: Record<string, unknown>,
+  fallbackPayload: Record<string, unknown>,
+  targetPeerId?: string
+): void {
+  broadcastToRoom(appointmentId, wsPayload, {
+    excludePeerId: fromPeerId,
+    targetPeerId,
+  });
+
+  const openWsPeers = roomSockets.get(appointmentId);
+  const allPeers = signalingService.getPeers(appointmentId, fromPeerId);
+
+  for (const peer of allPeers) {
+    if (targetPeerId && peer.peerId !== targetPeerId) continue;
+    const sockPeer = openWsPeers?.get(peer.peerId);
+    if (sockPeer && sockPeer.ws.readyState === WebSocket.OPEN) {
+      continue; // Already delivered over WebSocket
+    }
+    signalingService.enqueueSignal(appointmentId, {
+      targetPeerId: peer.peerId,
+      type,
+      fromPeerId,
+      fromUserId: fromPresence.userId,
+      fromName: fromPresence.name,
+      fromRole: fromPresence.role,
+      payload: fallbackPayload,
+    });
+  }
+}
+
+export function initConsultationWebSocketServer(_server?: http.Server): WebSocketServer {
+  const wss = new WebSocketServer({ noServer: true });
 
   wss.on('connection', async (ws, req) => {
     try {
@@ -161,8 +200,11 @@ export function initConsultationWebSocketServer(server: http.Server): WebSocketS
             });
             if (updated) {
               clientRecord.presence = updated;
-              broadcastToRoom(
+              dispatchRoomSignal(
                 appointmentId,
+                peerId,
+                presence,
+                'media-state',
                 {
                   type: 'media-state',
                   peerId,
@@ -170,15 +212,24 @@ export function initConsultationWebSocketServer(server: http.Server): WebSocketS
                   cameraOn: updated.cameraOn,
                   isScreenSharing: updated.isScreenSharing,
                 },
-                { excludePeerId: peerId }
+                {
+                  peerId,
+                  micOn: updated.micOn,
+                  cameraOn: updated.cameraOn,
+                  isScreenSharing: updated.isScreenSharing,
+                }
               );
             }
             return;
           }
 
           if (msg.type === 'offer' || msg.type === 'answer' || msg.type === 'ice-candidate' || msg.type === 'renegotiate') {
-            broadcastToRoom(
+            const target = typeof msg.targetPeerId === 'string' ? msg.targetPeerId : undefined;
+            dispatchRoomSignal(
               appointmentId,
+              peerId,
+              presence,
+              msg.type,
               {
                 type: msg.type,
                 fromPeerId: peerId,
@@ -188,42 +239,64 @@ export function initConsultationWebSocketServer(server: http.Server): WebSocketS
                 candidate: msg.candidate,
               },
               {
-                excludePeerId: peerId,
-                targetPeerId: typeof msg.targetPeerId === 'string' ? msg.targetPeerId : undefined,
-              }
+                sdp: msg.sdp,
+                candidate: msg.candidate,
+              },
+              target
             );
             return;
           }
 
           if (msg.type === 'chat' && typeof msg.content === 'string' && msg.content.trim()) {
-            broadcastToRoom(
+            const chatId = msg.id || crypto.randomBytes(6).toString('hex');
+            const trimmedContent = msg.content.trim().slice(0, 2000);
+            const createdAt = msg.createdAt || new Date().toISOString();
+            dispatchRoomSignal(
               appointmentId,
+              peerId,
+              presence,
+              'chat',
               {
                 type: 'chat',
-                id: msg.id || crypto.randomBytes(6).toString('hex'),
+                id: chatId,
                 fromPeerId: peerId,
                 fromUserId: presence.userId,
                 fromName: presence.name,
                 fromRole: presence.role,
-                content: msg.content.trim().slice(0, 2000),
-                createdAt: msg.createdAt || new Date().toISOString(),
+                content: trimmedContent,
+                createdAt,
               },
-              { excludePeerId: peerId }
+              {
+                id: chatId,
+                content: trimmedContent,
+                createdAt,
+              }
             );
             return;
           }
 
           if (msg.type === 'reaction' && typeof msg.reaction === 'string') {
-            broadcastToRoom(
+            const reactionText = msg.reaction.slice(0, 64);
+            const handRaised = typeof msg.handRaised === 'boolean' ? msg.handRaised : undefined;
+            dispatchRoomSignal(
               appointmentId,
+              peerId,
+              presence,
+              'reaction',
               {
                 type: 'reaction',
                 peerId,
+                fromPeerId: peerId,
                 fromName: presence.name,
                 fromRole: presence.role,
-                reaction: msg.reaction.slice(0, 32),
+                reaction: reactionText,
+                handRaised,
               },
-              { excludePeerId: peerId }
+              {
+                peerId,
+                reaction: reactionText,
+                handRaised,
+              }
             );
           }
         } catch (err) {

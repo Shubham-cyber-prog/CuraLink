@@ -9,6 +9,7 @@ import { profileSchema } from '../validators/profile.validator';
 import { UnauthorizedError, ForbiddenError, BadRequestError } from '../utils/errors';
 import { setAuthCookies, clearAuthCookies } from '../utils/cookie';
 import { notificationService } from '../services/notification.service';
+import { storageService } from '../services/storage.service';
 import { Role } from '../types/role';
 import { z } from 'zod';
 
@@ -380,24 +381,11 @@ export class AuthController {
         throw new BadRequestError('Invalid WebP file signature.');
       }
 
-      const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
-      const avatarDir = path.join(process.cwd(), 'public', 'uploads', 'avatars');
-      fs.mkdirSync(avatarDir, { recursive: true });
-
-      const safeUserId = req.user.id.replace(/[^a-zA-Z0-9_-]/g, '');
-      const fileName = `${safeUserId}-${Date.now()}.${ext}`;
-      const filePath = path.join(avatarDir, fileName);
-      fs.writeFileSync(filePath, buffer);
-
-      const avatarUrl = `/uploads/avatars/${fileName}`;
+      const { avatarUrl } = await storageService.uploadAvatar(req.user.id, buffer, mime);
       const { user, previousAvatarUrl } = await authService.updateAvatar(req.user.id, avatarUrl);
 
-      // Clean up previous uploaded avatar if it lived under /uploads/avatars/
-      if (previousAvatarUrl && previousAvatarUrl.startsWith('/uploads/avatars/')) {
-        const oldFile = path.join(avatarDir, path.basename(previousAvatarUrl));
-        if (oldFile !== filePath && fs.existsSync(oldFile)) {
-          fs.unlink(oldFile, () => {});
-        }
+      if (previousAvatarUrl && previousAvatarUrl !== avatarUrl) {
+        storageService.deleteAvatar(previousAvatarUrl).catch(() => {});
       }
 
       await auditService.logAction(
@@ -428,12 +416,8 @@ export class AuthController {
 
       const { user, previousAvatarUrl } = await authService.updateAvatar(req.user.id, null);
 
-      if (previousAvatarUrl && previousAvatarUrl.startsWith('/uploads/avatars/')) {
-        const avatarDir = path.join(process.cwd(), 'public', 'uploads', 'avatars');
-        const oldFile = path.join(avatarDir, path.basename(previousAvatarUrl));
-        if (fs.existsSync(oldFile)) {
-          fs.unlink(oldFile, () => {});
-        }
+      if (previousAvatarUrl) {
+        storageService.deleteAvatar(previousAvatarUrl).catch(() => {});
       }
 
       await auditService.logAction(

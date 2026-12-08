@@ -5,6 +5,7 @@ import { dataPrivacyService } from '../services/data-privacy.service';
 import { auditService, AuditAction } from '../services/audit.service';
 import { updateVerificationStatusSchema } from '../validators/doctor.validator';
 import { parsePaginationParams, buildPaginatedResponse } from '../validators/pagination.validator';
+import { parseContactMetadata } from '../routes/contact.routes';
 
 export class AdminController {
   async getStats(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -552,6 +553,23 @@ export class AdminController {
           nodeVersion: process.version,
           timestamp: new Date().toISOString(),
         },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getContactInquiries(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const records = await prisma.auditLog.findMany({
+        where: { resource: 'CONTACT_INQUIRY' },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      });
+
+      res.status(200).json({
+        success: true,
+        data: records.map(parseContactMetadata),
       });
     } catch (error) {
       next(error);

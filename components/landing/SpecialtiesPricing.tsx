@@ -14,7 +14,7 @@ import {
   ArrowRight,
   Zap,
 } from "lucide-react";
-import { motion } from "framer-motion";
+import { MotionSpotlightCard } from "@/components/landing/MotionPrimitives";
 
 const SPECIALTIES = [
   {
@@ -108,7 +108,7 @@ export function SpecialtiesPricing() {
     <section id="specialties" className="py-20 sm:py-24 border-b border-border bg-background">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
         {/* Section Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+        <div data-gsap-heading className="flex flex-col md:flex-row md:items-end justify-between gap-6">
           <div className="max-w-3xl">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
               <Zap className="h-3.5 w-3.5" />
@@ -139,13 +139,13 @@ export function SpecialtiesPricing() {
           {SPECIALTIES.map((spec, index) => {
             const Icon = spec.icon;
             return (
-              <motion.div
+              <MotionSpotlightCard
                 key={spec.name}
-                initial={{ opacity: 0, y: 16 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ delay: index * 0.06, duration: 0.35 }}
-                className="group flex flex-col justify-between rounded-3xl border border-slate-200/80 dark:border-white/[0.08] bg-white/90 dark:bg-[#0B1F33]/70 backdrop-blur-xl p-6 shadow-[0_4px_24px_-4px_rgba(0,0,0,0.04)] dark:shadow-[0_4px_24px_-4px_rgba(0,0,0,0.3)] hover:border-teal-500/40 hover:-translate-y-1 transition-all duration-300"
+                data-gsap-stagger-item
+                skipEntrance
+                index={index}
+                hoverLift={-6}
+                className="flex flex-col justify-between rounded-3xl border border-slate-200/80 dark:border-white/[0.08] bg-white/90 dark:bg-[#0B1F33]/70 backdrop-blur-xl p-6 shadow-[0_6px_28px_-6px_rgba(11,31,51,0.07)] dark:shadow-[0_6px_28px_-6px_rgba(0,0,0,0.35)] hover:border-[#006D77]/45 dark:hover:border-[#83C5BE]/45 hover:shadow-[0_20px_48px_-14px_rgba(0,109,119,0.22)] transition-shadow duration-300"
               >
                 <div>
                   {/* Top Bar: Icon + Wait Time Pill */}
@@ -213,7 +213,7 @@ export function SpecialtiesPricing() {
                     <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
                   </Link>
                 </div>
-              </motion.div>
+              </MotionSpotlightCard>
             );
           })}
         </div>

@@ -124,7 +124,7 @@ export function PricingAndTestimonials() {
     <section className="py-20 sm:py-28 border-b border-border bg-surface-elevated/30">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
         {/* ─── 1. TRANSPARENT PRICING PLANS ─── */}
-        <div className="text-center max-w-3xl mx-auto">
+        <div data-gsap-heading className="text-center max-w-3xl mx-auto">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-[#006D77]/10 px-3 py-1 text-xs font-semibold text-[#006D77] dark:text-[#83C5BE]">
             <Sparkles className="h-3.5 w-3.5" />
             <span>Honest & Predictable Care</span>
@@ -139,14 +139,12 @@ export function PricingAndTestimonials() {
 
         {/* 3 Pricing Cards */}
         <div className="mt-14 grid grid-cols-1 md:grid-cols-3 gap-8 items-stretch">
-          {PRICING_PLANS.map((plan, idx) => (
+          {PRICING_PLANS.map((plan) => (
             <motion.div
               key={plan.name}
-              initial={{ opacity: 0, y: 24 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ duration: 0.5, delay: idx * 0.12, ease: [0.22, 1, 0.36, 1] }}
-              whileHover={{ y: plan.popular ? -12 : -6 }}
+              data-gsap-stagger-item
+              whileHover={{ y: plan.popular ? -10 : -6 }}
+              transition={{ duration: 0.25 }}
               className={`rounded-3xl p-7 sm:p-8 flex flex-col justify-between transition-shadow duration-300 relative ${
                 plan.popular
                   ? "border-2 border-[#006D77] dark:border-[#83C5BE] bg-surface shadow-[0_20px_50px_rgba(0,109,119,0.18)] dark:shadow-[0_20px_50px_rgba(131,197,190,0.1)] -translate-y-2"
@@ -208,7 +206,7 @@ export function PricingAndTestimonials() {
 
         {/* ─── 2. TESTIMONIAL CAROUSEL ─── */}
         <div className="mt-24 max-w-4xl mx-auto">
-          <div className="text-center mb-8">
+          <div data-gsap-heading className="text-center mb-8">
             <span className="text-xs font-bold uppercase tracking-wider text-[#006D77] dark:text-[#83C5BE]">
               Patient Experiences
             </span>

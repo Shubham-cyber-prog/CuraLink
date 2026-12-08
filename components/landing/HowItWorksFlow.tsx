@@ -3,7 +3,8 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { MessageSquare, Video, FileCheck, ArrowRight, Sparkles, CheckCircle2 } from "lucide-react";
-import { motion } from "framer-motion";
+import { motion, LayoutGroup } from "framer-motion";
+import { CLINICAL_SPRING } from "@/components/landing/MotionPrimitives";
 
 const STEPS = [
   {
@@ -53,40 +54,24 @@ export function HowItWorksFlow() {
   return (
     <section id="how-it-works" className="py-20 sm:py-24 border-b border-border bg-background relative overflow-hidden">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
-        <div className="text-center max-w-3xl mx-auto">
-          <motion.span
-            initial={{ opacity: 0, y: 12 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            className="inline-flex items-center gap-1.5 rounded-full bg-teal-500/10 px-3.5 py-1 text-xs font-semibold text-[#006D77] dark:text-[#83C5BE]"
-          >
+        <div data-gsap-heading className="text-center max-w-3xl mx-auto">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-500/10 px-3.5 py-1 text-xs font-semibold text-[#006D77] dark:text-[#83C5BE]">
             <Sparkles className="h-3.5 w-3.5" />
             <span>Effortless Care Journey</span>
-          </motion.span>
-          <motion.h2
-            initial={{ opacity: 0, y: 16 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ delay: 0.05 }}
-            className="mt-4 text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-[#0B1F33] dark:text-white leading-tight"
-          >
+          </span>
+          <h2 className="mt-4 text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-[#0B1F33] dark:text-white leading-tight">
             How CuraLink works{" "}
             <span className="font-serif italic font-normal text-[#006D77] dark:text-[#83C5BE]">
               in 3 simple steps.
             </span>
-          </motion.h2>
-          <motion.p
-            initial={{ opacity: 0, y: 16 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ delay: 0.1 }}
-            className="mt-3 text-base text-muted leading-relaxed"
-          >
+          </h2>
+          <p className="mt-3 text-base text-muted leading-relaxed">
             From feeling unwell to speaking with a doctor and getting medicine delivered — all within minutes.
-          </motion.p>
+          </p>
         </div>
 
         {/* 3 Step Flow Grid with connecting ambient beam */}
+        <LayoutGroup id="how-it-works-steps">
         <div className="mt-16 grid grid-cols-1 md:grid-cols-3 gap-8 relative">
           {/* Animated background connecting line (Desktop) */}
           <div className="hidden md:block absolute top-1/2 left-12 right-12 h-0.5 bg-gradient-to-r from-teal-500/20 via-[#83C5BE]/40 to-teal-500/20 -translate-y-12 pointer-events-none -z-0" />
@@ -97,18 +82,25 @@ export function HowItWorksFlow() {
             return (
               <motion.div
                 key={step.number}
-                initial={{ opacity: 0, y: 24 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                whileHover={{ y: -8, scale: 1.02 }}
-                viewport={{ once: true }}
-                transition={{ delay: index * 0.1, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                data-gsap-stagger-item
+                whileHover={{ y: -6 }}
+                transition={CLINICAL_SPRING}
                 onMouseEnter={() => setActiveStep(index)}
-                className={`relative z-10 rounded-3xl border p-6.5 sm:p-7 flex flex-col justify-between transition-all duration-300 backdrop-blur-xl ${
+                onClick={() => setActiveStep(index)}
+                className={`group relative z-10 rounded-3xl border p-6.5 sm:p-7 flex flex-col justify-between transition-all duration-300 backdrop-blur-xl cursor-pointer ${
                   isActive
-                    ? "border-[#006D77] dark:border-[#83C5BE] bg-white dark:bg-[#0B1F33] shadow-[0_16px_40px_rgba(0,109,119,0.14)] dark:shadow-[0_16px_40px_rgba(0,109,119,0.35)]"
+                    ? "border-transparent bg-white dark:bg-[#0B1F33] shadow-[0_18px_46px_-10px_rgba(0,109,119,0.2)] dark:shadow-[0_18px_46px_-10px_rgba(0,109,119,0.42)]"
                     : "border-slate-200/80 dark:border-white/[0.08] bg-white/90 dark:bg-[#0B1F33]/70 hover:border-teal-500/40"
                 }`}
               >
+                {isActive && (
+                  <motion.div
+                    layoutId="how-it-works-ring"
+                    transition={CLINICAL_SPRING}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 rounded-3xl ring-2 ring-[#006D77] dark:ring-[#83C5BE]"
+                  />
+                )}
                 <div>
                   {/* Step Header */}
                   <div className="flex items-center justify-between">
@@ -157,6 +149,7 @@ export function HowItWorksFlow() {
             );
           })}
         </div>
+        </LayoutGroup>
       </div>
     </section>
   );

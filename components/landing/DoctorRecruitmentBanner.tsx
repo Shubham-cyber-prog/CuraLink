@@ -23,6 +23,7 @@ export function DoctorRecruitmentBanner() {
     <section id="for-doctors" className="py-20 sm:py-24 border-b border-border bg-[#0B1F33] text-white overflow-hidden relative">
       {/* Background radial glow */}
       <div
+        data-gsap-float
         aria-hidden="true"
         className="pointer-events-none absolute -top-40 right-0 w-[600px] h-[600px] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(0,109,119,0.25),transparent_70%)]"
       />

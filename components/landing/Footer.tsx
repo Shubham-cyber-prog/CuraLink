@@ -52,6 +52,7 @@ const FOOTER_COLUMNS = [
       { label: "Privacy Policy (DPDP 2023)", href: "/privacy-policy" },
       { label: "Terms of Service", href: "/terms-of-service" },
       { label: "Cancellation & Refund Policy", href: "/cancellation-policy" },
+      { label: "Contact Us & Support", href: "/contact" },
       { label: "MeitY Data Sovereignty", href: "/#security" },
     ],
   },

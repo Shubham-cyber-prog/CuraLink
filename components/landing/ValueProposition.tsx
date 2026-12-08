@@ -4,6 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { Video, FileCheck2, Sparkles, Truck, ArrowRight, ShieldCheck, Zap, QrCode } from "lucide-react";
 import { motion } from "framer-motion";
+import { MotionSpotlightCard } from "@/components/landing/MotionPrimitives";
 
 const VALUE_PROPS = [
   {
@@ -53,37 +54,20 @@ export function ValueProposition() {
     <section className="py-20 sm:py-24 border-b border-border bg-background relative overflow-hidden">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
         {/* Header */}
-        <div className="max-w-3xl">
-          <motion.span
-            initial={{ opacity: 0, y: 12 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            className="inline-flex items-center gap-1.5 rounded-full bg-teal-500/10 px-3 py-1 text-xs font-semibold text-[#006D77] dark:text-[#83C5BE]"
-          >
+        <div data-gsap-heading className="max-w-3xl">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-500/10 px-3 py-1 text-xs font-semibold text-[#006D77] dark:text-[#83C5BE]">
             <Zap className="h-3.5 w-3.5" />
             <span>The CuraLink Advantage</span>
-          </motion.span>
-          <motion.h2
-            initial={{ opacity: 0, y: 16 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ delay: 0.05 }}
-            className="mt-4 text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-[#0B1F33] dark:text-white leading-tight"
-          >
+          </span>
+          <h2 className="mt-4 text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-[#0B1F33] dark:text-white leading-tight">
             Engineered for clinical precision.{" "}
             <span className="font-serif italic font-normal text-[#006D77] dark:text-[#83C5BE]">
               Built for human ease.
             </span>
-          </motion.h2>
-          <motion.p
-            initial={{ opacity: 0, y: 16 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ delay: 0.1 }}
-            className="mt-3 text-base text-muted leading-relaxed"
-          >
+          </h2>
+          <p className="mt-3 text-base text-muted leading-relaxed">
             Every feature on CuraLink is designed by practicing Indian physicians to deliver the most reliable, secure, and rapid virtual care experience.
-          </motion.p>
+          </p>
         </div>
 
         {/* 4 Core Value Proposition Cards */}
@@ -91,18 +75,14 @@ export function ValueProposition() {
           {VALUE_PROPS.map((prop, index) => {
             const Icon = prop.icon;
             return (
-              <motion.div
+              <MotionSpotlightCard
                 key={prop.title}
-                initial={{ opacity: 0, y: 24, scale: 0.98 }}
-                whileInView={{ opacity: 1, y: 0, scale: 1 }}
-                whileHover={{ y: -8, scale: 1.02 }}
-                viewport={{ once: true }}
-                transition={{ delay: index * 0.08, duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-                className="group relative flex flex-col justify-between rounded-3xl border border-slate-200/80 dark:border-white/[0.08] bg-white/90 dark:bg-[#0B1F33]/70 backdrop-blur-xl p-6.5 shadow-sm hover:border-teal-500/40 hover:shadow-[0_16px_40px_rgba(0,109,119,0.14)] dark:hover:shadow-[0_16px_40px_rgba(0,109,119,0.35)] transition-all duration-300 overflow-hidden"
+                data-gsap-stagger-item
+                skipEntrance
+                index={index}
+                hoverLift={-7}
+                className="flex flex-col justify-between rounded-3xl border border-slate-200/80 dark:border-white/[0.08] bg-white/90 dark:bg-[#0B1F33]/70 backdrop-blur-xl p-6.5 shadow-sm hover:border-[#006D77]/45 dark:hover:border-[#83C5BE]/40 hover:shadow-[0_18px_45px_-12px_rgba(0,109,119,0.2)] dark:hover:shadow-[0_18px_45px_-12px_rgba(0,109,119,0.4)] transition-shadow duration-300"
               >
-                {/* Top decorative gradient sheen */}
-                <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent via-teal-500/30 to-transparent group-hover:via-[#83C5BE] transition-all" />
-
                 <div>
                   <div className="flex items-center justify-between">
                     <div className="h-12 w-12 rounded-2xl bg-teal-500/10 text-[#006D77] dark:text-[#83C5BE] flex items-center justify-center transition-transform duration-300 group-hover:scale-110 group-hover:rotate-3 shadow-xs">
@@ -135,7 +115,7 @@ export function ValueProposition() {
                     <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
                   </Link>
                 </div>
-              </motion.div>
+              </MotionSpotlightCard>
             );
           })}
         </div>

@@ -24,10 +24,10 @@ export function PartnerMarquee() {
     return (
       <div
         key={key}
-        className="group/card flex items-center gap-3.5 rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white/90 dark:bg-[#071626]/90 px-5 py-3 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.05)] hover:border-[#006D77] dark:hover:border-[#83C5BE] hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 shrink-0 cursor-default select-none backdrop-blur-sm"
+        className="group/card flex items-center gap-3 rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-white/90 dark:bg-[#081726]/90 px-4.5 py-2.5 shadow-[0_2px_12px_-3px_rgba(11,31,51,0.06)] hover:border-[#006D77]/60 dark:hover:border-[#83C5BE]/60 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 shrink-0 cursor-default select-none backdrop-blur-md"
       >
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#006D77]/10 dark:bg-[#83C5BE]/15 text-[#006D77] dark:text-[#83C5BE] border border-[#006D77]/20 group-hover/card:bg-[#006D77] group-hover/card:text-white transition-colors duration-200">
-          <Icon className="h-4.5 w-4.5" />
+        <div className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-xl bg-[#006D77]/10 dark:bg-[#83C5BE]/15 text-[#006D77] dark:text-[#83C5BE] border border-[#006D77]/15 group-hover/card:bg-[#006D77] group-hover/card:text-white transition-colors duration-200">
+          <Icon className="h-4 w-4" />
         </div>
         <div className="text-left">
           <p className="text-xs font-bold text-[#0B1F33] dark:text-white tracking-tight whitespace-nowrap">
@@ -42,7 +42,7 @@ export function PartnerMarquee() {
   };
 
   return (
-    <section className="py-8 sm:py-10 border-y border-slate-200/80 dark:border-white/10 bg-gradient-to-b from-slate-50/60 to-white/40 dark:from-[#060F1A]/70 dark:to-[#040B12]/80 overflow-hidden relative">
+    <section className="py-8 sm:py-10 border-y border-border bg-surface-elevated/35 overflow-hidden relative">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 mb-5 text-center">
         <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">
           <Sparkles className="h-3 w-3 text-[#006D77] dark:text-[#83C5BE]" />
@@ -52,8 +52,8 @@ export function PartnerMarquee() {
 
       {/* ── Seamless Infinite Scrolling Marquee ── */}
       <div className="group relative flex w-full overflow-hidden select-none py-2">
-        {/* Left Edge Fade Mask */}
-        <div className="pointer-events-none absolute left-0 top-0 bottom-0 w-20 sm:w-36 bg-gradient-to-r from-[#F7F9FA] dark:from-[#060D17] to-transparent z-10" />
+        {/* Left Edge Fade Mask matching background */}
+        <div className="pointer-events-none absolute left-0 top-0 bottom-0 w-16 sm:w-36 bg-gradient-to-r from-background via-background/70 to-transparent z-10" />
 
         {/* First Marquee Track */}
         <div
@@ -72,8 +72,8 @@ export function PartnerMarquee() {
           {PARTNERS.map((partner, index) => renderCard(partner, `track2-${partner.name}-${index}`))}
         </div>
 
-        {/* Right Edge Fade Mask */}
-        <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-20 sm:w-36 bg-gradient-to-l from-[#F7F9FA] dark:from-[#060D17] to-transparent z-10" />
+        {/* Right Edge Fade Mask matching background */}
+        <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-16 sm:w-36 bg-gradient-to-l from-background via-background/70 to-transparent z-10" />
       </div>
     </section>
   );

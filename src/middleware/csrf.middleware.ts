@@ -20,6 +20,7 @@ const EXEMPT_PATHS = [
   '/api/risk/diabetes',
   '/api/risk/heart',
   '/api/risk/urgency',
+  '/api/contact',
 ];
 
 export function getCsrfCookieOptions() {

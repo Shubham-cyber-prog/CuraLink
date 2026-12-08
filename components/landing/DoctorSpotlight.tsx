@@ -4,7 +4,7 @@ import React from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowRight, CheckCircle2, Star, Calendar } from "lucide-react";
-import { motion } from "framer-motion";
+import { MotionSpotlightCard } from "@/components/landing/MotionPrimitives";
 
 const DOCTORS = [
   {
@@ -46,7 +46,7 @@ export function DoctorSpotlight() {
   return (
     <section className="py-20 sm:py-24 border-b border-border bg-background">
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
-        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+        <div data-gsap-heading className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
           <div className="max-w-xl">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-500/10 px-3 py-1 text-xs font-semibold text-[#006D77] dark:text-[#83C5BE]">
               <CheckCircle2 className="h-3.5 w-3.5" />
@@ -74,13 +74,13 @@ export function DoctorSpotlight() {
 
         <div className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-6">
           {DOCTORS.map((doc, index) => (
-            <motion.div
+            <MotionSpotlightCard
               key={doc.id}
-              initial={{ opacity: 0, y: 16 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ delay: index * 0.08, duration: 0.35 }}
-              className="group rounded-3xl border border-slate-200/80 dark:border-white/[0.08] bg-white/90 dark:bg-[#0B1F33]/70 backdrop-blur-xl p-5.5 shadow-[0_4px_24px_-4px_rgba(0,0,0,0.04)] dark:shadow-[0_4px_24px_-4px_rgba(0,0,0,0.3)] hover:border-teal-500/40 hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between"
+              data-gsap-stagger-item
+              skipEntrance
+              index={index}
+              hoverLift={-6}
+              className="rounded-3xl border border-slate-200/80 dark:border-white/[0.08] bg-white/90 dark:bg-[#0B1F33]/70 backdrop-blur-xl p-5.5 shadow-[0_6px_28px_-6px_rgba(11,31,51,0.08)] dark:shadow-[0_6px_28px_-6px_rgba(0,0,0,0.38)] hover:border-[#006D77]/45 dark:hover:border-[#83C5BE]/45 hover:shadow-[0_20px_48px_-14px_rgba(0,109,119,0.22)] transition-shadow duration-300 flex flex-col justify-between"
             >
               <div>
                 <div className="relative h-64 w-full overflow-hidden rounded-2xl bg-slate-100 dark:bg-slate-800 mb-4">
@@ -129,13 +129,13 @@ export function DoctorSpotlight() {
 
                 <Link
                   href={`/find-doctor?doctor=${encodeURIComponent(doc.name)}`}
-                  className="inline-flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#006D77] to-[#0A8896] hover:from-[#005a63] hover:to-[#08727e] px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-teal-700/20 transition-all"
+                  className="inline-flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#006D77] to-[#0A8896] hover:from-[#005a63] hover:to-[#08727e] px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-teal-700/20 transition-all group/btn"
                 >
                   <span>Book Slot</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover/btn:translate-x-0.5" />
                 </Link>
               </div>
-            </motion.div>
+            </MotionSpotlightCard>
           ))}
         </div>
       </div>

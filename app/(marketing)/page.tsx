@@ -32,23 +32,17 @@ export default function LandingPage() {
         {/* 3. Live Trust & Insurance Partner Continuous Marquee */}
         <PartnerMarquee />
 
-        {/* 4. Core Value Proposition Advantages */}
-        <div data-gsap-reveal>
-          <ValueProposition />
-        </div>
+        {/* 4. Core Value Proposition Advantages (GSAP heading + batch cascade) */}
+        <ValueProposition />
 
         {/* 5. Interactive Three.js 3D WebGL Clinical Core + Framer Motion Module Showcase */}
         <ThreeMedicalShowcase />
 
         {/* 6. Verified Specialists Spotlight (AIIMS, Apollo, Fortis) */}
-        <div data-gsap-reveal>
-          <DoctorSpotlight />
-        </div>
+        <DoctorSpotlight />
 
         {/* 7. Specialty Advertising Cards with ₹199-₹499 Pricing & Wait Times */}
-        <div data-gsap-reveal>
-          <SpecialtiesPricing />
-        </div>
+        <SpecialtiesPricing />
 
         {/* 8. Interactive Digital E-Prescription & Records Vault Preview */}
         <div data-gsap-reveal>
@@ -56,9 +50,7 @@ export default function LandingPage() {
         </div>
 
         {/* 9. 3-Step "How It Works" Visual Journey */}
-        <div data-gsap-reveal>
-          <HowItWorksFlow />
-        </div>
+        <HowItWorksFlow />
 
         {/* 10. Doctor Recruitment Advertising Banner (0% Fee Promotion) */}
         <div data-gsap-reveal>
@@ -66,9 +58,7 @@ export default function LandingPage() {
         </div>
 
         {/* 11. Transparent Pricing Plans & Patient Testimonial Carousel */}
-        <div data-gsap-reveal>
-          <PricingAndTestimonials />
-        </div>
+        <PricingAndTestimonials />
 
         {/* 12. High-Converting Mobile App Download Section */}
         <div data-gsap-reveal>
@@ -76,9 +66,7 @@ export default function LandingPage() {
         </div>
 
         {/* 13. Security, DPDP 2023 & Indian Compliance */}
-        <div data-gsap-reveal>
-          <Security />
-        </div>
+        <Security />
       </GsapLandingOrchestrator>
     </main>
   );

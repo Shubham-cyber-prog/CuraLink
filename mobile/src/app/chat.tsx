@@ -24,7 +24,15 @@ import {
   X,
   Download,
   CheckCheck,
-  Plus,
+  Video,
+  Phone,
+  MoreVertical,
+  User,
+  BellOff,
+  Bell,
+  Star,
+  Trash2,
+  Ban,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -48,11 +56,35 @@ interface MessageItem {
   time: string;
 }
 
+interface ChatPreferences {
+  muted: boolean;
+  starred: boolean;
+  blocked: boolean;
+  blockedByMe: boolean;
+  blockedByUserId?: string | null;
+}
+
 interface ConversationSummary {
   appointmentId: string;
   contactName: string;
   contactAvatar?: string;
+  contactRole?: string;
+  contactEmail?: string;
+  contactPhone?: string | null;
+  contactSpecialty?: string;
+  date?: string;
+  time?: string;
+  status?: string;
+  preferences: ChatPreferences;
 }
+
+const DEFAULT_MOBILE_PREFS: ChatPreferences = {
+  muted: false,
+  starred: false,
+  blocked: false,
+  blockedByMe: false,
+  blockedByUserId: null,
+};
 
 export default function ChatScreen() {
   const insets = useSafeAreaInsets();
@@ -76,7 +108,12 @@ export default function ChatScreen() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [selectedAttachment, setSelectedAttachment] = useState<MedicalAttachment | null>(null);
   const [showAttachModal, setShowAttachModal] = useState(false);
+  const [showMenuModal, setShowMenuModal] = useState(false);
+  const [showContactModal, setShowContactModal] = useState(false);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
+
+  const activeConversation = conversations.find((c) => c.appointmentId === activeApptId) || null;
+  const activePrefs = activeConversation?.preferences || DEFAULT_MOBILE_PREFS;
 
   const scrollViewRef = useRef<ScrollView>(null);
   const wsClientRef = useRef<MobileMessagesWsClient | null>(null);
@@ -123,6 +160,14 @@ export default function ChatScreen() {
             appointmentId: c.appointmentId || c.id,
             contactName: c.contact?.name || 'Consultation Thread',
             contactAvatar: c.contact?.avatarUrl ? resolveMediaUrl(c.contact.avatarUrl) : undefined,
+            contactRole: c.contact?.role,
+            contactEmail: c.contact?.email,
+            contactPhone: c.contact?.phone || null,
+            contactSpecialty: c.contact?.specialty,
+            date: c.date,
+            time: c.time,
+            status: (c.status || 'PENDING').toUpperCase(),
+            preferences: { ...DEFAULT_MOBILE_PREFS, ...(c.preferences || {}) },
           }));
           setConversations(mapped);
 
@@ -165,6 +210,12 @@ export default function ChatScreen() {
         const viewerId = currentUserIdRef.current;
         setMessages(res.data.map((m: any) => mapServerMsg(m, viewerId)));
       }
+      if ((res as any)?.preferences && targetApptId) {
+        const serverPrefs = { ...DEFAULT_MOBILE_PREFS, ...(res as any).preferences };
+        setConversations((prev) =>
+          prev.map((c) => (c.appointmentId === targetApptId ? { ...c, preferences: serverPrefs } : c))
+        );
+      }
     } catch {
       // Ignore transient polling error; WS reconnect or next cycle will sync
     }
@@ -186,6 +237,24 @@ export default function ChatScreen() {
             if (prev.some((m) => m.id === mapped.id)) return prev;
             return [...prev, mapped];
           });
+        } else if (event.type === 'conversation_blocked' && event.appointmentId) {
+          const nextBlocked = Boolean(event.blocked);
+          const blockedByMe = Boolean(nextBlocked && event.blockedByUserId === currentUserIdRef.current);
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.appointmentId === event.appointmentId
+                ? {
+                    ...c,
+                    preferences: {
+                      ...c.preferences,
+                      blocked: nextBlocked,
+                      blockedByMe,
+                      blockedByUserId: event.blockedByUserId || null,
+                    },
+                  }
+                : c
+            )
+          );
         }
       },
     });
@@ -213,8 +282,97 @@ export default function ChatScreen() {
     return () => clearInterval(interval);
   }, [activeApptId, wsStatus, fetchMessages]);
 
+  const updateConversationPrefs = (apptId: string, nextPrefs: ChatPreferences) => {
+    setConversations((prev) =>
+      prev.map((c) => (c.appointmentId === apptId ? { ...c, preferences: { ...DEFAULT_MOBILE_PREFS, ...nextPrefs } } : c))
+    );
+  };
+
+  const handleToggleMobilePref = async (field: 'muted' | 'starred') => {
+    if (!activeApptId) return;
+    setShowMenuModal(false);
+    try {
+      const res = await api.put<any>(`/messages/conversations/${activeApptId}/preferences`, {
+        [field]: !activePrefs[field],
+      });
+      if (res?.data) {
+        updateConversationPrefs(activeApptId, res.data);
+      }
+    } catch (err: any) {
+      Alert.alert('Update Failed', err?.message || 'Could not save conversation setting.');
+    }
+  };
+
+  const handleClearMobileChat = () => {
+    if (!activeApptId) return;
+    setShowMenuModal(false);
+    Alert.alert('Clear Chat', 'Clear messages from your chat view? Consultation records stay preserved.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Clear',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const res = await api.post<any>(`/messages/conversations/${activeApptId}/clear`, {});
+            setMessages([]);
+            if (res?.data) updateConversationPrefs(activeApptId, res.data);
+          } catch (err: any) {
+            Alert.alert('Error', err?.message || 'Could not clear chat.');
+          }
+        },
+      },
+    ]);
+  };
+
+  const handleToggleMobileBlock = () => {
+    if (!activeApptId) return;
+    setShowMenuModal(false);
+    const nextBlocked = !activePrefs.blocked;
+    Alert.alert(
+      nextBlocked ? `Block ${activeContactName}?` : `Unblock ${activeContactName}?`,
+      nextBlocked ? 'Messaging and calls will be paused while blocked.' : 'Resume messaging and calls.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: nextBlocked ? 'Block' : 'Unblock',
+          style: nextBlocked ? 'destructive' : 'default',
+          onPress: async () => {
+            try {
+              const res = await api.put<any>(`/messages/conversations/${activeApptId}/block`, {
+                blocked: nextBlocked,
+              });
+              if (res?.data) updateConversationPrefs(activeApptId, res.data);
+            } catch (err: any) {
+              Alert.alert('Error', err?.message || 'Could not update block status.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleMobileCall = (mode: 'video' | 'voice') => {
+    if (!activeApptId) return;
+    if (activePrefs.blocked) {
+      Alert.alert('Blocked', 'Unblock this contact before placing a call.');
+      return;
+    }
+    if (activeConversation?.status && activeConversation.status !== 'CONFIRMED') {
+      Alert.alert('Call Unavailable', 'Voice and video calls open once the appointment is confirmed.');
+      return;
+    }
+    router.push({
+      pathname: `/consultation/${activeApptId}` as any,
+      params: mode === 'voice' ? { mode: 'voice' } : undefined,
+    });
+  };
+
   const handleSend = async () => {
     if ((!inputText.trim() && !selectedAttachment) || !activeApptId || sending) return;
+    if (activePrefs.blocked) {
+      Alert.alert('Blocked Conversation', 'Unblock this contact from the 3-dot menu to send messages.');
+      return;
+    }
     const textToSend = inputText.trim();
     const attachmentToSend = selectedAttachment;
 
@@ -278,14 +436,20 @@ export default function ChatScreen() {
               <Text className="font-inter-bold text-sm text-[#006D77] dark:text-[#83C5BE]">{initials}</Text>
             )}
           </View>
-          <View className="flex-1">
-            <Text className="font-inter-bold text-base text-[#0B1F33] dark:text-white" numberOfLines={1}>
-              {activeContactName}
-            </Text>
+          <View className="flex-1 mr-1">
+            <View className="flex-row items-center gap-1">
+              <Text className="font-inter-bold text-base text-[#0B1F33] dark:text-white" numberOfLines={1}>
+                {activeContactName}
+              </Text>
+              {activePrefs.starred && <Star size={12} color="#F59E0B" fill="#F59E0B" />}
+              {activePrefs.muted && <BellOff size={12} color="#94A3B8" />}
+            </View>
             <View className="flex-row items-center gap-1 mt-0.5">
               <ShieldCheck size={11} color="#006D77" />
               <Text className="font-inter text-[11px] text-slate-500 dark:text-slate-400">
-                {activeApptId
+                {activePrefs.blocked
+                  ? 'Blocked conversation'
+                  : activeApptId
                   ? wsStatus === 'connected'
                     ? 'Live encrypted chat synced'
                     : 'Encrypted chat (syncing...)'
@@ -293,6 +457,29 @@ export default function ChatScreen() {
               </Text>
             </View>
           </View>
+
+          {Boolean(activeApptId) && (
+            <View className="flex-row items-center gap-1.5">
+              <MotionPressable
+                onPress={() => handleMobileCall('voice')}
+                className="h-9 w-9 items-center justify-center rounded-full bg-[#F4F7F8] dark:bg-[#112942] border border-[#E6ECEF] dark:border-[#1B3650]"
+              >
+                <Phone size={16} color="#006D77" />
+              </MotionPressable>
+              <MotionPressable
+                onPress={() => handleMobileCall('video')}
+                className="h-9 w-9 items-center justify-center rounded-full bg-[#006D77]"
+              >
+                <Video size={16} color="#FFFFFF" />
+              </MotionPressable>
+              <MotionPressable
+                onPress={() => setShowMenuModal(true)}
+                className="h-9 w-9 items-center justify-center rounded-full bg-[#F4F7F8] dark:bg-[#112942]"
+              >
+                <MoreVertical size={17} color={isDark ? '#E2E8F0' : '#0B1F33'} />
+              </MotionPressable>
+            </View>
+          )}
         </View>
 
         {conversations.length > 1 && (
@@ -467,49 +654,183 @@ export default function ChatScreen() {
         </View>
       )}
 
-      {/* Input Action Bar */}
-      <View
-        style={{ paddingBottom: Math.max(insets.bottom, 12) }}
-        className="flex-row items-center bg-white dark:bg-[#0B1F33] px-3 py-2.5 border-t border-[#E6ECEF] dark:border-[#1B3650] gap-2"
-      >
-        {/* Attachment Options Button */}
-        <TouchableOpacity
-          onPress={() => setShowAttachModal(true)}
-          className="h-10 w-10 rounded-full bg-[#F6F8F9] dark:bg-[#112A44] items-center justify-center border border-slate-200 dark:border-slate-700"
-          title="Attach Photo or Document"
+      {/* Input Action Bar / Blocked Notice */}
+      {activePrefs.blocked ? (
+        <View
+          style={{ paddingBottom: Math.max(insets.bottom, 12) }}
+          className="bg-slate-100 dark:bg-[#0B1F33] px-4 py-3 border-t border-[#E6ECEF] dark:border-[#1B3650] flex-row items-center justify-between gap-2"
         >
-          <Paperclip size={18} color={isDark ? '#83C5BE' : '#006D77'} />
-        </TouchableOpacity>
-
-        {/* Text Input Field */}
-        <TextInput
-          className="flex-1 rounded-full border border-[#E6ECEF] dark:border-[#1B3650] bg-[#F6F8F9] dark:bg-[#06101B] px-4 py-2 font-inter text-sm text-[#0B1F33] dark:text-white"
-          placeholder={activeApptId ? 'Type message or attach report...' : 'Select active appointment to chat'}
-          placeholderTextColor="#94A3B8"
-          value={inputText}
-          onChangeText={setInputText}
-          multiline
-          maxLength={800}
-          editable={Boolean(activeApptId)}
-        />
-
-        {/* Send Button */}
-        <MotionPressable
-          onPress={handleSend}
-          disabled={(!inputText.trim() && !selectedAttachment) || !activeApptId}
-          className={`h-10 w-10 items-center justify-center rounded-full ${
-            (inputText.trim() || selectedAttachment) && activeApptId
-              ? 'bg-[#006D77]'
-              : 'bg-slate-200 dark:bg-[#112942]'
-          }`}
+          <Text className="font-inter text-xs text-slate-600 dark:text-slate-300 flex-1">
+            {activePrefs.blockedByMe
+              ? 'You blocked this contact. Unblock to message or call.'
+              : 'This conversation has been blocked.'}
+          </Text>
+          {activePrefs.blockedByMe && (
+            <TouchableOpacity
+              onPress={handleToggleMobileBlock}
+              className="rounded-full bg-[#006D77] px-3.5 py-1.5"
+            >
+              <Text className="font-inter-semibold text-xs text-white">Unblock</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      ) : (
+        <View
+          style={{ paddingBottom: Math.max(insets.bottom, 12) }}
+          className="flex-row items-center bg-white dark:bg-[#0B1F33] px-3 py-2.5 border-t border-[#E6ECEF] dark:border-[#1B3650] gap-2"
         >
-          <Send
-            size={16}
-            color={(inputText.trim() || selectedAttachment) && activeApptId ? '#FFFFFF' : isDark ? '#64748B' : '#94A3B8'}
-            style={{ marginLeft: 2 }}
+          {/* Attachment Options Button */}
+          <TouchableOpacity
+            onPress={() => setShowAttachModal(true)}
+            className="h-10 w-10 rounded-full bg-[#F6F8F9] dark:bg-[#112A44] items-center justify-center border border-slate-200 dark:border-slate-700"
+          >
+            <Paperclip size={18} color={isDark ? '#83C5BE' : '#006D77'} />
+          </TouchableOpacity>
+
+          {/* Text Input Field */}
+          <TextInput
+            className="flex-1 rounded-full border border-[#E6ECEF] dark:border-[#1B3650] bg-[#F6F8F9] dark:bg-[#06101B] px-4 py-2 font-inter text-sm text-[#0B1F33] dark:text-white"
+            placeholder={activeApptId ? 'Type message or attach report...' : 'Select active appointment to chat'}
+            placeholderTextColor="#94A3B8"
+            value={inputText}
+            onChangeText={setInputText}
+            multiline
+            maxLength={800}
+            editable={Boolean(activeApptId)}
           />
-        </MotionPressable>
-      </View>
+
+          {/* Send Button */}
+          <MotionPressable
+            onPress={handleSend}
+            disabled={(!inputText.trim() && !selectedAttachment) || !activeApptId}
+            className={`h-10 w-10 items-center justify-center rounded-full ${
+              (inputText.trim() || selectedAttachment) && activeApptId
+                ? 'bg-[#006D77]'
+                : 'bg-slate-200 dark:bg-[#112942]'
+            }`}
+          >
+            <Send
+              size={16}
+              color={(inputText.trim() || selectedAttachment) && activeApptId ? '#FFFFFF' : isDark ? '#64748B' : '#94A3B8'}
+              style={{ marginLeft: 2 }}
+            />
+          </MotionPressable>
+        </View>
+      )}
+
+      {/* 3-Dot Action Sheet Modal */}
+      <Modal
+        visible={showMenuModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowMenuModal(false)}
+      >
+        <Pressable onPress={() => setShowMenuModal(false)} className="flex-1 bg-black/50 justify-end">
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            style={{ paddingBottom: Math.max(insets.bottom + 12, 24) }}
+            className="bg-white dark:bg-[#0B1F33] rounded-t-3xl p-5 border-t border-slate-200 dark:border-slate-800 space-y-2"
+          >
+            <Text className="font-inter-bold text-sm text-[#0B1F33] dark:text-white mb-2">
+              Conversation Options
+            </Text>
+
+            <TouchableOpacity
+              onPress={() => {
+                setShowMenuModal(false);
+                setShowContactModal(true);
+              }}
+              className="flex-row items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#112A44]"
+            >
+              <User size={18} color="#006D77" />
+              <Text className="font-inter-medium text-sm text-[#0B1F33] dark:text-white">View Contact</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => handleToggleMobilePref('muted')}
+              className="flex-row items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#112A44]"
+            >
+              {activePrefs.muted ? <Bell size={18} color="#10B981" /> : <BellOff size={18} color="#64748B" />}
+              <Text className="font-inter-medium text-sm text-[#0B1F33] dark:text-white">
+                {activePrefs.muted ? 'Unmute Notification' : 'Mute Notification'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => handleToggleMobilePref('starred')}
+              className="flex-row items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#112A44]"
+            >
+              <Star size={18} color="#F59E0B" fill={activePrefs.starred ? '#F59E0B' : 'transparent'} />
+              <Text className="font-inter-medium text-sm text-[#0B1F33] dark:text-white">
+                {activePrefs.starred ? 'Remove Star' : 'Add Star'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={handleClearMobileChat}
+              className="flex-row items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#112A44]"
+            >
+              <Trash2 size={18} color="#64748B" />
+              <Text className="font-inter-medium text-sm text-[#0B1F33] dark:text-white">Clear Chat</Text>
+            </TouchableOpacity>
+
+            {(!activePrefs.blocked || activePrefs.blockedByMe) && (
+              <TouchableOpacity
+                onPress={handleToggleMobileBlock}
+                className="flex-row items-center gap-3 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40"
+              >
+                <Ban size={18} color="#E11D48" />
+                <Text className="font-inter-semibold text-sm text-rose-600 dark:text-rose-400">
+                  {activePrefs.blocked ? 'Unblock Contact' : 'Block Contact'}
+                </Text>
+              </TouchableOpacity>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* View Contact Modal */}
+      <Modal
+        visible={showContactModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowContactModal(false)}
+      >
+        <Pressable onPress={() => setShowContactModal(false)} className="flex-1 bg-black/60 justify-center p-5">
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-[#0B1F33] rounded-3xl p-5 border border-slate-200 dark:border-slate-800 space-y-3"
+          >
+            <View className="flex-row items-center justify-between">
+              <Text className="font-inter-bold text-base text-[#0B1F33] dark:text-white">Contact Info</Text>
+              <TouchableOpacity onPress={() => setShowContactModal(false)}>
+                <X size={18} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+            <Text className="font-inter-bold text-lg text-[#0B1F33] dark:text-white">{activeContactName}</Text>
+            {activeConversation?.contactSpecialty && (
+              <Text className="font-inter text-xs text-[#006D77] dark:text-[#83C5BE]">
+                {activeConversation.contactSpecialty}
+              </Text>
+            )}
+            {activeConversation?.contactEmail && (
+              <Text className="font-inter text-xs text-slate-500 dark:text-slate-400">
+                Email: {activeConversation.contactEmail}
+              </Text>
+            )}
+            {activeConversation?.contactPhone && (
+              <Text className="font-inter text-xs text-slate-500 dark:text-slate-400">
+                Phone: {activeConversation.contactPhone}
+              </Text>
+            )}
+            {activeConversation?.date && (
+              <Text className="font-inter text-xs text-slate-500 dark:text-slate-400">
+                Appointment: {activeConversation.date} • {activeConversation.time} IST
+              </Text>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Attachment Options Bottom Modal */}
       <Modal

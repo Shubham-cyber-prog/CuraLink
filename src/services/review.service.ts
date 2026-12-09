@@ -8,15 +8,23 @@ export class ReviewService {
     const { doctorId, rating, comment } = input;
     const appointmentId = input.appointmentId || input.consultationId;
 
-    // Check if doctor exists
-    const doctorProfile = await prisma.doctorProfile.findUnique({
+    // Check if doctor exists (accept either DoctorProfile.userId or DoctorProfile.id)
+    let doctorProfile = await prisma.doctorProfile.findUnique({
       where: { userId: doctorId },
     });
+    if (!doctorProfile && typeof (prisma.doctorProfile as any).findFirst === 'function') {
+      doctorProfile = await prisma.doctorProfile.findFirst({
+        where: {
+          OR: [{ userId: doctorId }, { id: doctorId }],
+        },
+      });
+    }
 
     if (!doctorProfile) {
       throw new NotFoundError('Doctor profile not found');
     }
 
+    const canonicalDoctorUserId = doctorProfile.userId || doctorId;
     let targetAppointmentId = appointmentId;
 
     if (targetAppointmentId) {
@@ -28,7 +36,7 @@ export class ReviewService {
         throw new BadRequestError('Invalid appointment record for this review.');
       }
 
-      if (appointment.doctorId !== doctorId) {
+      if (appointment.doctorId !== canonicalDoctorUserId && appointment.doctorId !== doctorProfile.id) {
         throw new BadRequestError('Appointment does not match the specified doctor.');
       }
 
@@ -44,7 +52,7 @@ export class ReviewService {
       const eligibleAppointment = await prisma.appointment.findFirst({
         where: {
           userId: patientId,
-          doctorId,
+          doctorId: canonicalDoctorUserId,
           review: null,
         },
         orderBy: [{ date: 'desc' }, { time: 'desc' }],
@@ -61,10 +69,10 @@ export class ReviewService {
     const review = await prisma.review.create({
       data: {
         appointmentId: targetAppointmentId,
-        doctorId,
+        doctorId: canonicalDoctorUserId,
         patientId,
         rating,
-        comment,
+        comment: comment || 'Great consultation experience.',
       },
       include: {
         patient: {

@@ -20,6 +20,7 @@ import {
   VideoConsultationStudio,
   ConsultationRoomData,
 } from "@/components/consultation/VideoConsultationStudio";
+import { PostCallFeedbackCard } from "@/components/consultation/PostCallFeedbackCard";
 
 interface ConsultationPageProps {
   params: Promise<{ id: string }>;
@@ -38,6 +39,12 @@ export default function ConsultationPage({ params }: ConsultationPageProps) {
   const [autoJoin] = useState(() =>
     typeof window !== "undefined" &&
     new URLSearchParams(window.location.search).get("live") === "1"
+  );
+  const [initialMode] = useState<"video" | "voice">(() =>
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("mode") === "voice"
+      ? "voice"
+      : "video"
   );
 
   // Completed State
@@ -309,6 +316,15 @@ export default function ConsultationPage({ params }: ConsultationPageProps) {
             </div>
           </div>
 
+          {!roomData.isDoctor && (
+            <PostCallFeedbackCard
+              doctorId={roomData.doctor?.id || roomData.appointment.doctorId}
+              doctorName={doctorName}
+              doctorSpecialty={roomData.doctor?.specialty}
+              appointmentId={appointmentId}
+            />
+          )}
+
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
             <Button
               asChild
@@ -358,6 +374,7 @@ export default function ConsultationPage({ params }: ConsultationPageProps) {
       appointmentId={appointmentId}
       roomData={roomData}
       autoJoin={autoJoin}
+      initialMode={initialMode}
       onCallCompleted={handleCallCompleted}
     />
   );

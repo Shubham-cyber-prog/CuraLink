@@ -82,6 +82,7 @@ interface VideoConsultationStudioProps {
   appointmentId: string;
   roomData: ConsultationRoomData;
   autoJoin?: boolean;
+  initialMode?: "video" | "voice";
   onCallCompleted: (durationSeconds: number) => void;
 }
 
@@ -96,8 +97,10 @@ export function VideoConsultationStudio({
   appointmentId,
   roomData,
   autoJoin = false,
+  initialMode = "video",
   onCallCompleted,
 }: VideoConsultationStudioProps) {
+  const isVoiceMode = initialMode === "voice";
   const doctorName = roomData.doctor?.name?.startsWith("Dr.")
     ? roomData.doctor.name
     : `Dr. ${roomData.doctor?.name || "Clinician"}`;
@@ -110,7 +113,7 @@ export function VideoConsultationStudio({
   const [hasJoinedCall, setHasJoinedCall] = useState(autoJoin);
   const [peerId, setPeerId] = useState<string | null>(null);
   const [micOn, setMicOn] = useState(true);
-  const [cameraOn, setCameraOn] = useState(true);
+  const [cameraOn, setCameraOn] = useState(!isVoiceMode);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [mirrorSelf, setMirrorSelf] = useState(true);
 
@@ -219,9 +222,9 @@ export function VideoConsultationStudio({
     bindVideoRefs();
   }, [hasJoinedCall, remotePeer, layoutMode, sideTab, hasRemoteVideo, isScreenSharing, cameraOn, bindVideoRefs]);
 
-  // 1. Initialize Local Camera + Microphone cleanly (Never blocks user if webcam missing!)
+  // 1. Initialize Local Camera + Microphone cleanly (Never blocks user if webcam missing; voice mode acquires audio-only until camera toggled on)
   const startLocalMedia = useCallback(
-    async (videoDeviceId?: string, audioDeviceId?: string) => {
+    async (videoDeviceId?: string, audioDeviceId?: string, forceVideo = false) => {
       if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
         setPermissionNotice("Browser media API unavailable. Joining in audio/chat listen mode.");
         setCameraOn(false);
@@ -238,7 +241,11 @@ export function VideoConsultationStudio({
         localStreamRef.current.getTracks().forEach((t) => t.stop());
       }
 
-      const videoConstraint: boolean | MediaTrackConstraints = videoDeviceId
+      const wantVideo = forceVideo || cameraOnRef.current;
+
+      const videoConstraint: boolean | MediaTrackConstraints = !wantVideo
+        ? false
+        : videoDeviceId
         ? { deviceId: { exact: videoDeviceId }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } }
         : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 }, facingMode: "user" };
 
@@ -247,7 +254,7 @@ export function VideoConsultationStudio({
         : { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 
       let acquiredStream: MediaStream | null = null;
-      let camAvailable = true;
+      let camAvailable = wantVideo;
       let micAvailable = true;
 
       try {
@@ -263,7 +270,9 @@ export function VideoConsultationStudio({
             video: false,
             audio: audioConstraint,
           });
-          setPermissionNotice("No camera detected or camera blocked — connected cleanly in Voice + HD Screen mode.");
+          if (wantVideo) {
+            setPermissionNotice("No camera detected or camera blocked — connected cleanly in Voice + HD Screen mode.");
+          }
         } catch {
           micAvailable = false;
           setPermissionNotice("Camera & microphone permissions unavailable — connected in View + Live Chat mode.");
@@ -848,15 +857,21 @@ export function VideoConsultationStudio({
     });
   };
 
-  // Toggle Camera & Broadcast state
-  const toggleCamera = () => {
+  // Toggle Camera & Broadcast state (acquires camera track dynamically if started in voice-only mode)
+  const toggleCamera = async () => {
     const next = !cameraOn;
     setCameraOn(next);
-    if (localStreamRef.current) {
-      localStreamRef.current.getVideoTracks().forEach((t) => {
+    cameraOnRef.current = next;
+
+    const existingVideoTracks = localStreamRef.current?.getVideoTracks() || [];
+    if (next && existingVideoTracks.length === 0) {
+      await startLocalMedia(selectedVideoId || undefined, selectedAudioId || undefined, true);
+    } else if (localStreamRef.current) {
+      existingVideoTracks.forEach((t) => {
         t.enabled = next;
       });
     }
+
     signalingRef.current?.send({
       type: "media-state",
       micOn,
@@ -1082,7 +1097,9 @@ export function VideoConsultationStudio({
                   <div className="h-24 w-24 rounded-full bg-gradient-to-tr from-[#006D77] to-[#83C5BE] flex items-center justify-center text-3xl font-bold text-white shadow-lg">
                     {initials(selfName)}
                   </div>
-                  <span className="text-xs font-medium text-slate-400">Camera is off</span>
+                  <span className="text-xs font-medium text-slate-400">
+                    {isVoiceMode ? "Encrypted Voice Call Mode" : "Camera is off"}
+                  </span>
                 </div>
               )}
 

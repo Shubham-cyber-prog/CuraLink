@@ -61,7 +61,8 @@ interface JoinResponse {
 }
 
 export default function MobileConsultationScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, mode } = useLocalSearchParams<{ id: string; mode?: string }>();
+  const isVoiceMode = mode === 'voice';
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const webViewRef = useRef<WebView>(null);
@@ -75,14 +76,15 @@ export default function MobileConsultationScreen() {
 
   // In-Call Media & Session State
   const [isMicMuted, setIsMicMuted] = useState(false);
-  const [isVideoMuted, setIsVideoMuted] = useState(false);
+  const [isVideoMuted, setIsVideoMuted] = useState(isVoiceMode);
   const [isHandRaised, setIsHandRaised] = useState(false);
   const [remoteHandBanner, setRemoteHandBanner] = useState<string | null>(null);
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
 
-  // Post-Call Review State
+  // Post-Call Review State (Swiggy/Blinkit style)
   const [postCallRating, setPostCallRating] = useState(5);
+  const [postCallTags, setPostCallTags] = useState<string[]>([]);
   const [postCallComment, setPostCallComment] = useState('');
   const [submittingPostCallReview, setSubmittingPostCallReview] = useState(false);
   const [postCallReviewSubmitted, setPostCallReviewSubmitted] = useState(false);
@@ -345,7 +347,7 @@ export default function MobileConsultationScreen() {
           let ws = null;
           let remotePeerId = null;
           let audioEnabled = true;
-          let videoEnabled = true;
+          let videoEnabled = ${JSON.stringify(!isVoiceMode)};
           let handRaised = false;
           let pendingCandidates = [];
           let disposed = false;
@@ -533,6 +535,9 @@ export default function MobileConsultationScreen() {
                 } catch (constraintErr) {
                   localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
                 }
+                if (localStream && !videoEnabled) {
+                  localStream.getVideoTracks().forEach((t) => { t.enabled = false; });
+                }
                 const lv = document.getElementById('localVideo');
                 if (lv) lv.srcObject = localStream;
               }
@@ -698,6 +703,24 @@ export default function MobileConsultationScreen() {
 
   // ── State 4: Consultation Concluded ──
   if (completed) {
+    const MOBILE_RATING_LABELS: Record<number, string> = {
+      1: 'Needs Improvement',
+      2: 'Could Be Better',
+      3: 'Good Consultation',
+      4: 'Very Good Care',
+      5: 'Exceptional Care!',
+    };
+    const mobileQuickTags =
+      postCallRating >= 4
+        ? ['Listened patiently', 'Clear diagnosis', 'On-time join', 'Crisp audio/video', 'Helpful e-Rx']
+        : ['Audio/video lag', 'Started late', 'Felt rushed', 'Unclear next steps'];
+
+    const toggleMobileTag = (tag: string) => {
+      setPostCallTags((prev) =>
+        prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+      );
+    };
+
     const handlePostCallReviewSubmit = async () => {
       const docId = callData?.doctor?.id;
       if (!docId) {
@@ -705,16 +728,22 @@ export default function MobileConsultationScreen() {
         return;
       }
       setSubmittingPostCallReview(true);
+      const tagSummary = postCallTags.join(' • ');
+      const note = postCallComment.trim();
+      const combined = [tagSummary, note].filter(Boolean).join(' — ') || MOBILE_RATING_LABELS[postCallRating];
       try {
         await api.post('/reviews', {
           doctorId: docId,
           appointmentId: id,
           rating: postCallRating,
-          comment: postCallComment.trim() || 'Consultation went very well. Highly recommended.',
+          comment: combined,
         });
         setPostCallReviewSubmitted(true);
       } catch (err: any) {
-        Alert.alert('Review Note', err?.message || 'Could not record review.');
+        const msg = String(err?.message || '');
+        if (!msg.toLowerCase().includes('already submitted')) {
+          Alert.alert('Review Note', msg || 'Could not record review.');
+        }
         setPostCallReviewSubmitted(true);
       } finally {
         setSubmittingPostCallReview(false);
@@ -749,26 +778,33 @@ export default function MobileConsultationScreen() {
                   Thank you for rating!
                 </Text>
                 <Text className="font-inter text-xs text-slate-400 text-center">
-                  Your feedback helps maintain top clinical care on CuraLink.
+                  Your {postCallRating}-star feedback helps maintain top clinical care on CuraLink.
                 </Text>
               </Card>
             ) : (
               <Card className="bg-[#0F172A] border border-slate-800 p-5 space-y-4">
                 <View className="items-center space-y-1">
-                  <Text className="font-inter-bold text-sm text-white">
+                  <Text className="font-inter-bold text-sm text-white text-center">
                     Rate Your Experience with {callData?.doctor?.name || 'Dr. Specialist'}
                   </Text>
-                  <Text className="font-inter text-[11px] text-slate-400">
-                    Tap a star to rate the doctor
+                  <Text className="font-inter-semibold text-xs text-amber-400">
+                    {MOBILE_RATING_LABELS[postCallRating]}
                   </Text>
                 </View>
 
                 {/* Stars */}
                 <View className="flex-row justify-center items-center gap-2">
                   {[1, 2, 3, 4, 5].map((s) => (
-                    <Pressable key={s} onPress={() => setPostCallRating(s)} className="p-1">
+                    <Pressable
+                      key={s}
+                      onPress={() => {
+                        setPostCallRating(s);
+                        setPostCallTags([]);
+                      }}
+                      className="p-1"
+                    >
                       <Star
-                        size={30}
+                        size={32}
                         color={s <= postCallRating ? '#F59E0B' : '#475569'}
                         fill={s <= postCallRating ? '#F59E0B' : 'transparent'}
                       />
@@ -776,17 +812,39 @@ export default function MobileConsultationScreen() {
                   ))}
                 </View>
 
+                {/* Quick-tap Swiggy/Blinkit style feedback chips */}
+                <View className="flex-row flex-wrap justify-center gap-2">
+                  {mobileQuickTags.map((tag) => {
+                    const active = postCallTags.includes(tag);
+                    return (
+                      <Pressable
+                        key={tag}
+                        onPress={() => toggleMobileTag(tag)}
+                        className={`rounded-full px-3 py-1.5 border ${
+                          active
+                            ? 'bg-[#006D77] border-[#006D77]'
+                            : 'bg-[#090D16] border-slate-700'
+                        }`}
+                      >
+                        <Text className={`font-inter-medium text-[11px] ${active ? 'text-white' : 'text-slate-300'}`}>
+                          {tag}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
                 <TextInput
                   value={postCallComment}
                   onChangeText={setPostCallComment}
-                  placeholder="Share a quick note about the doctor..."
+                  placeholder="Optional note about the doctor..."
                   placeholderTextColor="#64748B"
                   className="bg-[#090D16] border border-slate-800 rounded-xl p-3 font-inter text-xs text-white min-h-[60px]"
                   multiline
                 />
 
                 <Button
-                  title={submittingPostCallReview ? 'Submitting...' : 'Submit Rating & Review'}
+                  title={submittingPostCallReview ? 'Submitting...' : `Submit ${postCallRating}-Star Rating`}
                   isLoading={submittingPostCallReview}
                   onPress={handlePostCallReviewSubmit}
                 />

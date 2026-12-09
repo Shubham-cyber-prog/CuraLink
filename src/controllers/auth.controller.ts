@@ -56,7 +56,7 @@ export class AuthController {
 
         const { user, accessToken, refreshToken } = result;
         setAuthCookies(res, accessToken, refreshToken);
-        await auditService.logAction(AuditAction.LOGIN, user.id, 'User', user.id, req.ip, req.headers['user-agent']);
+        void auditService.logAction(AuditAction.LOGIN, user.id, 'User', user.id, req.ip, req.headers['user-agent']).catch(() => {});
 
         res.status(200).json({
           success: true,
@@ -64,8 +64,8 @@ export class AuthController {
           data: { user, token: accessToken, accessToken, refreshToken },
         });
       } catch (authError) {
-        // Log failed login attempt
-        await auditService.logAction(AuditAction.LOGIN_FAILED, undefined, undefined, undefined, req.ip, req.headers['user-agent'], { email: validatedInput.email });
+        // Log failed login attempt without adding DB latency to error path
+        void auditService.logAction(AuditAction.LOGIN_FAILED, undefined, undefined, undefined, req.ip, req.headers['user-agent'], { email: validatedInput.email }).catch(() => {});
         throw authError; // Re-throw to be caught by outer catch
       }
     } catch (error) {
@@ -84,7 +84,7 @@ export class AuthController {
       const { user, accessToken, refreshToken } = await authService.googleLogin(token, requestedRole);
       
       setAuthCookies(res, accessToken, refreshToken);
-      await auditService.logAction(AuditAction.LOGIN, user.id, 'User', user.id, req.ip, req.headers['user-agent'], { method: 'google', role: user.role });
+      void auditService.logAction(AuditAction.LOGIN, user.id, 'User', user.id, req.ip, req.headers['user-agent'], { method: 'google', role: user.role }).catch(() => {});
 
       res.status(200).json({
         success: true,
@@ -159,7 +159,7 @@ export class AuthController {
       const { user, accessToken, refreshToken } = await authService.googleLoginWithCode(code, callbackUrl, requestedRole);
 
       setAuthCookies(res, accessToken, refreshToken);
-      await auditService.logAction(AuditAction.LOGIN, user.id, 'User', user.id, req.ip, req.headers['user-agent'], { method: 'google_mobile', role: user.role });
+      void auditService.logAction(AuditAction.LOGIN, user.id, 'User', user.id, req.ip, req.headers['user-agent'], { method: 'google_mobile', role: user.role }).catch(() => {});
 
       const redirectUrl = `curalink://oauthredirect?token=${encodeURIComponent(accessToken)}&refreshToken=${encodeURIComponent(refreshToken)}&user=${encodeURIComponent(JSON.stringify(user))}`;
       res.redirect(redirectUrl);
@@ -532,7 +532,7 @@ export class AuthController {
 
       const { user, accessToken, refreshToken, usedBackupCode } = await authService.verifyTwoFactorLogin(tempToken, code);
       setAuthCookies(res, accessToken, refreshToken);
-      await auditService.logAction(
+      void auditService.logAction(
         AuditAction.LOGIN,
         user.id,
         'User',
@@ -540,7 +540,7 @@ export class AuthController {
         req.ip,
         req.headers['user-agent'],
         { method: usedBackupCode ? '2fa_backup_code' : '2fa_totp' }
-      );
+      ).catch(() => {});
 
       res.status(200).json({
         success: true,
@@ -614,7 +614,7 @@ export class AuthController {
 
       const { user, accessToken, refreshToken } = await authService.biometricLogin(email, credentialId);
       setAuthCookies(res, accessToken, refreshToken);
-      await auditService.logAction(
+      void auditService.logAction(
         AuditAction.LOGIN,
         user.id,
         'User',
@@ -622,7 +622,7 @@ export class AuthController {
         req.ip,
         req.headers['user-agent'],
         { method: 'biometric_fingerprint' }
-      );
+      ).catch(() => {});
 
       res.status(200).json({
         success: true,

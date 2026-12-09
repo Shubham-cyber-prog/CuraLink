@@ -244,9 +244,19 @@ export class AuthService {
   }
 
   async googleLogin(token: string, requestedRole: string = 'PATIENT'): Promise<{ accessToken: string; refreshToken: string; user: SafeUser }> {
-    const googleRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let googleRes: globalThis.Response;
+    try {
+      googleRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      });
+    } catch {
+      throw new UnauthorizedError('Google verification timed out. Please try again.');
+    } finally {
+      clearTimeout(timer);
+    }
 
     if (!googleRes.ok) {
       throw new UnauthorizedError('Invalid Google token');
@@ -256,6 +266,10 @@ export class AuthService {
     const email = payload.email?.toLowerCase();
     const name = payload.name;
     const googleId = payload.sub;
+    const googleAvatar =
+      typeof payload.picture === 'string' && payload.picture.startsWith('https://')
+        ? payload.picture
+        : undefined;
 
     if (!email) {
       throw new BadRequestError('Email not provided by Google');
@@ -273,27 +287,30 @@ export class AuthService {
           email,
           name: name || email.split("@")[0],
           googleId,
+          avatarUrl: googleAvatar || null,
+          emailVerified: true,
           role: targetRole,
         },
       });
 
       if (targetRole === Role.DOCTOR) {
-        const existingProfile = await prisma.doctorProfile.findUnique({ where: { userId: user.id } });
-        if (!existingProfile) {
-          await prisma.doctorProfile.create({
-            data: {
-              userId: user.id,
-              specialization: 'General Practice',
-              medicalLicenseNumber: 'PENDING',
-              verificationStatus: 'PENDING',
-            },
-          });
-        }
+        await prisma.doctorProfile.create({
+          data: {
+            userId: user.id,
+            specialization: 'General Practice',
+            medicalLicenseNumber: 'PENDING',
+            verificationStatus: 'PENDING',
+            consultationModes: ['VIDEO'],
+          },
+        });
       }
-    } else if (!user.googleId) {
+    } else if (!user.googleId || (!user.avatarUrl && googleAvatar)) {
       user = await prisma.user.update({
         where: { email },
-        data: { googleId },
+        data: {
+          ...(user.googleId ? {} : { googleId }),
+          ...(!user.avatarUrl && googleAvatar ? { avatarUrl: googleAvatar } : {}),
+        },
       });
     }
 
@@ -301,14 +318,7 @@ export class AuthService {
 
     return {
       ...tokens,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role as Role,
-        createdAt: user.createdAt,
-        updatedAt: user.updatedAt,
-      },
+      user: this.toSafeUser(user),
     };
   }
 

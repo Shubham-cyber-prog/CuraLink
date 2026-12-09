@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { GoogleOAuthProvider } from "@react-oauth/google";
 import { ShieldCheck, Sparkles, Lock, Stethoscope, ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { Logo } from "@/components/brand/Logo";
@@ -13,12 +14,16 @@ interface AuthLayoutProps {
 
 export function AuthLayout({ children, subtitle }: AuthLayoutProps) {
   const [mounted, setMounted] = useState(false);
+  const clientId =
+    process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
+    "498397902593-9h36l23od7sngoejesi3h84m7enrhm0c.apps.googleusercontent.com";
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
   return (
+    <GoogleOAuthProvider clientId={clientId}>
     <div
       suppressHydrationWarning
       className="relative flex min-h-screen lg:h-screen lg:max-h-screen w-full flex-col bg-[#F7F9FA] dark:bg-[#060D17] md:flex-row transition-colors duration-200 overflow-x-hidden lg:overflow-hidden"
@@ -183,5 +188,6 @@ export function AuthLayout({ children, subtitle }: AuthLayoutProps) {
         </div>
       </div>
     </div>
+    </GoogleOAuthProvider>
   );
 }

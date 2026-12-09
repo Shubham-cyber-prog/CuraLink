@@ -13,7 +13,13 @@ import {
   verifyPlatformBiometric,
   type StoredBiometricCredential,
 } from "@/lib/webauthn";
-import { getApiBase, getCsrfToken, saveAuthTokens } from "@/lib/api";
+import {
+  getApiBase,
+  getCsrfToken,
+  primeCachedCurrentUser,
+  saveAuthTokens,
+  warmUpBackend,
+} from "@/lib/api";
 
 interface LoginFormProps {
   onSuccess?: (user: Record<string, unknown>, token: string) => void;
@@ -41,7 +47,10 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
   useEffect(() => {
     setStoredBiometric(getStoredBiometric());
     isPlatformBiometricSupported().then(setBiometricSupported).catch(() => setBiometricSupported(false));
-  }, []);
+    warmUpBackend();
+    router.prefetch("/dashboard");
+    router.prefetch("/doctor-dashboard");
+  }, [router]);
 
   const fetchCsrfToken = async (): Promise<string> => {
     try {
@@ -58,6 +67,7 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
     forcePersistent?: boolean
   ) => {
     saveAuthTokens(token, refreshToken, forcePersistent ?? rememberMe);
+    primeCachedCurrentUser(user);
 
     if (onSuccess) {
       onSuccess(user, token);
@@ -86,21 +96,9 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
 
     setIsLoading(true);
     try {
-      let csrfToken = "";
-      try {
-        csrfToken = await getCsrfToken();
-      } catch (csrfErr) {
-        console.warn("Could not retrieve CSRF token:", csrfErr);
-      }
-
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-      if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
-
       const res = await fetch(`${getApiBase()}/auth/login`, {
         method: "POST",
-        headers,
+        headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
       });

@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Inter, Geist_Mono, Instrument_Serif } from "next/font/google";
 import "./globals.css";
 import { Providers } from "./providers";
-import { AIChatWidget } from "@/components/ai/AIChatWidget";
 
 const inter = Inter({
   variable: "--font-geist-sans",
@@ -54,17 +53,24 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  const apiOrigin = (
+    process.env.NEXT_PUBLIC_API_URL || "https://curalink-backend-api.onrender.com/api"
+  ).replace(/\/api\/?$/i, "");
+
   return (
     <html
       lang="en"
       suppressHydrationWarning
       className={`${inter.variable} ${geistMono.variable} ${instrument.variable} h-full antialiased`}
     >
+      <head>
+        <link rel="dns-prefetch" href={apiOrigin} />
+        <link rel="preconnect" href={apiOrigin} crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://accounts.google.com" />
+        <link rel="preconnect" href="https://accounts.google.com" />
+      </head>
       <body className="min-h-full flex flex-col bg-background text-foreground">
-        <Providers>
-          {children}
-          <AIChatWidget />
-        </Providers>
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

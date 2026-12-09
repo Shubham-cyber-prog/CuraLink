@@ -129,6 +129,40 @@ export function invalidateCachedCurrentUser(): void {
   cachedMePromise = null;
 }
 
+export function primeCachedCurrentUser(user: any): void {
+  if (!user || typeof user !== "object") {
+    invalidateCachedCurrentUser();
+    return;
+  }
+  cachedMeValue = { user, expiresAt: Date.now() + 20_000 };
+  cachedMePromise = null;
+}
+
+let lastWarmUpAt = 0;
+let warmUpInFlight: Promise<void> | null = null;
+
+/**
+ * Wake Render backend + warm TLS/DNS cleanly in background (deduplicated per 30s window).
+ */
+export function warmUpBackend(): void {
+  if (typeof window === "undefined") return;
+  const now = Date.now();
+  if (warmUpInFlight || now - lastWarmUpAt < 30_000) return;
+
+  lastWarmUpAt = now;
+  const healthUrl = `${getApiOrigin()}/health`;
+  warmUpInFlight = fetch(healthUrl, {
+    method: "GET",
+    mode: "cors",
+    cache: "no-store",
+  })
+    .then(() => undefined)
+    .catch(() => undefined)
+    .finally(() => {
+      warmUpInFlight = null;
+    });
+}
+
 export function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
   const match = document.cookie.match(new RegExp(`(^|;\\s*)${name}=([^;]*)`));

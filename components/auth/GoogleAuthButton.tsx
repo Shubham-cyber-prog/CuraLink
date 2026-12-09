@@ -1,10 +1,15 @@
 "use client";
 
 import { useGoogleLogin } from "@react-oauth/google";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { getApiBase, getCsrfToken, saveAuthTokens } from "@/lib/api";
+import {
+  getApiBase,
+  primeCachedCurrentUser,
+  saveAuthTokens,
+  warmUpBackend,
+} from "@/lib/api";
 
 interface GoogleAuthButtonProps {
   label?: string;
@@ -15,27 +20,22 @@ interface GoogleAuthButtonProps {
 
 export function GoogleAuthButton({ label = "Continue with Google", role, onError, onSuccess }: GoogleAuthButtonProps) {
   const [isLoading, setIsLoading] = useState(false);
+  const [statusLabel, setStatusLabel] = useState("Connecting to Google...");
   const router = useRouter();
+
+  useEffect(() => {
+    // Warm up Render backend & prefetch portal chunks in parallel before the user even clicks
+    warmUpBackend();
+    router.prefetch("/dashboard");
+    router.prefetch("/doctor-dashboard");
+  }, [router]);
+
   const login = useGoogleLogin({
     onSuccess: async (tokenResponse) => {
       try {
         setIsLoading(true);
-        // Send the access token to our backend for verification and JWT creation
-        let csrfToken = "";
-        try {
-          csrfToken = await getCsrfToken();
-        } catch (csrfErr) {
-          console.warn("Could not retrieve CSRF token, proceeding without it:", csrfErr);
-        }
+        setStatusLabel("Signing in...");
 
-        const headers: Record<string, string> = {
-          "Content-Type": "application/json",
-        };
-        if (csrfToken) {
-          headers["X-CSRF-Token"] = csrfToken;
-        }
-
-        // Determine role from prop, or fallback to sessionStorage
         let selectedRole = role;
         if (!selectedRole && typeof window !== "undefined") {
           selectedRole = sessionStorage.getItem("curalink_signup_role") || "PATIENT";
@@ -46,7 +46,7 @@ export function GoogleAuthButton({ label = "Continue with Google", role, onError
 
         const res = await fetch(`${getApiBase()}/auth/google`, {
           method: "POST",
-          headers,
+          headers: { "Content-Type": "application/json" },
           credentials: "include",
           body: JSON.stringify({
             token: tokenResponse.access_token,
@@ -64,6 +64,9 @@ export function GoogleAuthButton({ label = "Continue with Google", role, onError
           const refreshToken = data.data?.refreshToken || "";
           if (token || refreshToken) {
             saveAuthTokens(token, refreshToken, true);
+          }
+          if (user) {
+            primeCachedCurrentUser(user);
           }
           if (onSuccess) {
             onSuccess(user, token, refreshToken);
@@ -94,6 +97,7 @@ export function GoogleAuthButton({ label = "Continue with Google", role, onError
         }
       } finally {
         setIsLoading(false);
+        setStatusLabel("Connecting to Google...");
       }
     },
     onError: (error) => {
@@ -112,12 +116,18 @@ export function GoogleAuthButton({ label = "Continue with Google", role, onError
     },
   });
 
+  const handleGoogleClick = () => {
+    // Re-ping backend while popup is open so Render & DB stay hot for the callback
+    warmUpBackend();
+    login();
+  };
+
   return (
     <Button
       variant="outline"
       type="button"
       className="w-full h-9.5 relative rounded-xl border border-slate-200/90 dark:border-white/10 bg-white/80 dark:bg-white/[0.03] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.08] font-medium text-xs transition-all duration-150 shadow-2xs hover:border-slate-300 dark:hover:border-white/20 cursor-pointer"
-      onClick={() => login()}
+      onClick={handleGoogleClick}
       disabled={isLoading}
     >
       <div className="flex items-center justify-center gap-2">
@@ -131,7 +141,7 @@ export function GoogleAuthButton({ label = "Continue with Google", role, onError
             <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
           </svg>
         )}
-        <span>{isLoading ? "Connecting to Google..." : label}</span>
+        <span>{isLoading ? statusLabel : label}</span>
       </div>
     </Button>
   );
